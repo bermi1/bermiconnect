@@ -99,7 +99,7 @@
       <div class="meter">
         <div class="segments" id="composer-segs" aria-hidden="true"></div>
         <div class="meter-stats">
-          <span class="enc" id="composer-enc">GSM-7</span>
+          <span class="enc" id="composer-enc">Plain text</span>
           <span><b id="composer-len">0</b> chars</span>
           <span><b id="composer-segcount">1</b> SMS</span>
         </div>
@@ -128,7 +128,7 @@
 // error
 { "error": { "code": "insufficient_balance", "message": "Need TZS 1800.00, balance is TZS 1200.00" } }</div>
   <div class="prose">
-    <p>Messages travel from the API to a queue, then over a direct SMPP connection to our upstream carrier, Textify, which hands them to the mobile networks. Delivery receipts come back the same way and update the message status, which you can read by polling or receive as a <a href="#webhooks">webhook</a>.</p>
+    <p>Messages travel from the API to a queue, then over a direct SMPP connection to the mobile networks. Delivery receipts come back the same way and update the message status, which you can read by polling or receive as a <a href="#webhooks">webhook</a>.</p>
   </div>
 </section>
 
@@ -342,187 +342,60 @@ X-API-Key: bc_live_a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6</div>
   <div class="endpoint"><span class="verb get">GET</span>/v1/balance<span class="auth">API key or JWT</span><button class="try-btn" data-try="balance">Try it</button></div>
   <div data-sample="balance"></div>
   <div class="prose">
-    <p>The price is per <strong>segment</strong>: TZS 18 by default, returned as <code>price_per_sms_tzs</code>. A segment is one SMS on the network. The number of segments depends on the length of your text and its encoding.</p>
-    <p>If every character is in the GSM-7 alphabet (English and Swahili letters, digits, common punctuation), a message fits 160 characters. A single character outside it, such as an emoji, curly quotes or <code>ś</code>, switches the whole message to UCS-2, which fits only 70. Characters <code>^ { } [ ] ~ | € \</code> are in GSM-7 but count as two.</p>
+    <p>The price is per <strong>SMS</strong>: TZS 18, returned as <code>price_per_sms_tzs</code>. One SMS is 160 characters.</p>
+    <p><strong>Only plain text is delivered.</strong> Before sending, every message is cleaned: curly quotes become straight quotes, long dashes become <code>-</code>, accented letters lose their accents (<code>&eacute;</code> becomes <code>e</code>), and characters with no plain equivalent, such as emoji, are <strong>removed</strong>. The count is taken on the cleaned text, so there is no Unicode mode and no 70-character limit.</p>
   </div>
   <div class="seg-grid">
     <div class="seg-card">
-      <h4><span class="enc">GSM-7</span> Plain text</h4>
-      <p>Letters A–Z, digits, basic punctuation.</p>
-      <table><thead><tr><th>Characters</th><th>Segments</th></tr></thead><tbody>
-        <tr><td>1 – 160</td><td>1 · TZS 18</td></tr>
-        <tr><td>161 – 306</td><td>2 · TZS 36</td></tr>
-        <tr><td>307 – 459</td><td>3 · TZS 54</td></tr>
-        <tr><td>each extra 153</td><td>+1</td></tr>
+      <h4><span class="enc">Plain text</span> SMS count</h4>
+      <p><code>max(1, ceil(length / 160))</code> on the cleaned text.</p>
+      <table><thead><tr><th>Characters</th><th>SMS</th></tr></thead><tbody>
+        <tr><td>1 &ndash; 160</td><td>1 &middot; TZS 18</td></tr>
+        <tr><td>161 &ndash; 320</td><td>2 &middot; TZS 36</td></tr>
+        <tr><td>321 &ndash; 480</td><td>3 &middot; TZS 54</td></tr>
+        <tr><td>each extra 160</td><td>+1</td></tr>
       </tbody></table>
     </div>
     <div class="seg-card">
-      <h4><span class="enc ucs2">UCS-2</span> Unicode</h4>
-      <p>Emoji, Arabic, curly quotes, accents outside GSM-7.</p>
-      <table><thead><tr><th>Characters</th><th>Segments</th></tr></thead><tbody>
-        <tr><td>1 – 70</td><td>1 · TZS 18</td></tr>
-        <tr><td>71 – 134</td><td>2 · TZS 36</td></tr>
-        <tr><td>135 – 201</td><td>3 · TZS 54</td></tr>
-        <tr><td>each extra 67</td><td>+1</td></tr>
+      <h4><span class="enc ucs2">Removed</span> What does not arrive</h4>
+      <p>Emoji and symbols with no plain version. <code>POST /v1/sms/segments</code> returns them in <code>removed</code> so you can warn the sender.</p>
+      <table><thead><tr><th>You type</th><th>Delivered</th></tr></thead><tbody>
+        <tr><td>Hongera! &#x1F389;</td><td>Hongera!</td></tr>
+        <tr><td>&ldquo;Karibu&rdquo; &mdash; leo</td><td>"Karibu" - leo</td></tr>
+        <tr><td>Caf&eacute; &euro;5</td><td>Cafe EUR5</td></tr>
       </tbody></table>
     </div>
   </div>
-  <p class="prose">Use the composer at the <a href="#introduction">top of this page</a> to check a message, or <code>countSegments()</code> in the SDKs. For campaigns, segments are counted after personalisation, so a long <code>{{first_name}}</code> can push one recipient into two segments. Top up from the dashboard by M-Pesa, Tigo Pesa, Airtel Money or card.</p>
-</section>
+  <div data-static data-title="Check a text before sending" data-lang="curl">curl -X POST https://api.bermiconnect.co.tz/v1/sms/segments \
+  -H "Content-Type: application/json" \
+  -d '{"message":"Hongera! Matokeo yametoka."}'
+# { "data": { "encoding": "GSM7", "length": 25, "segments": 1, "per_segment": 160, "remaining": 135, "removed": [], "cost_tzs": 18 } }</div>
+  <p class="prose">Use the composer at the <a href="#introduction">top of this page</a> to check a message, or <code>countSegments()</code> in the SDKs. For campaigns, SMS are counted after personalisation, so a long <code>{{first_name}}</code> can push one recipient into two SMS.</p>
 
-<!-- ===================================================== WEBHOOKS -->
-<section id="webhooks">
-  <h2>Webhooks</h2>
+  <h3 id="buy-sms">Buy SMS</h3>
   <div class="prose">
-    <p>Register an HTTPS URL in <strong>Developers → Webhooks</strong> (or <code>POST /webhooks</code>) and choose the events you want. We send a JSON <code>POST</code> for each event and expect any <code>2xx</code> within 10 seconds. Failures are retried 5 times with exponential backoff (about 30 s, 1 min, 2 min, 4 min, 8 min).</p>
+    <p>Buy a package (500, 2,000 or 10,000 SMS) or any custom number from 100 up, at TZS 18 per SMS. Pay with M-Pesa, Airtel Money, Mixx by Yas, HaloPesa, T-Pesa or card. For mobile money you get a prompt on your phone: approve it with your PIN and the wallet is credited.</p>
   </div>
-  <div class="table-wrap"><table>
-    <thead><tr><th>Event</th><th>When</th></tr></thead>
-    <tbody>
-      <tr><td><code>message.delivered</code></td><td>A delivery report confirms the handset received the message.</td></tr>
-      <tr><td><code>message.failed</code></td><td>A message ends <code>failed</code> or <code>rejected</code>. Its cost has been refunded.</td></tr>
-      <tr><td><code>campaign.completed</code></td><td>Every message in a campaign has a final status.</td></tr>
-      <tr><td><code>message.inbound</code></td><td>Someone replied to you or texted your number. Replies of <code>STOP</code> opt the number out automatically.</td></tr>
-    </tbody>
-  </table></div>
-  <div data-sample="webhook-create"></div>
-  <h3 id="webhook-payloads">Payloads</h3>
-  <div data-static data-title="message.delivered">{
-  "event": "message.delivered",
-  "created_at": "2026-11-05T10:15:32.120Z",
-  "data": {
-    "id": "0b9a3c2e-1d4f-4e8a-b0c1-7f6e5d4c3b2a",
-    "to_phone": "+255712345678",
-    "sender_id": "KIBASILA",
-    "status": "delivered",
-    "segments": 1,
-    "cost_tzs": 18,
-    "reference": "meeting-2026-11",
-    "campaign_id": null,
-    "error_code": null,
-    "sent_at": "2026-11-05T10:15:28.004Z",
-    "delivered_at": "2026-11-05T10:15:31.880Z"
-  }
-}</div>
-  <div data-static data-title="message.failed">{
-  "event": "message.failed",
-  "created_at": "2026-11-05T10:16:02.441Z",
-  "data": {
-    "id": "5e4d3c2b-1a09-4f8e-9d7c-6b5a49382716",
-    "to_phone": "+255754000111",
-    "status": "failed",
-    "error_code": "UNDELIV",
-    "segments": 1,
-    "cost_tzs": 18,
-    "reference": "order-1182"
-  }
-}</div>
-  <div data-static data-title="campaign.completed">{
-  "event": "campaign.completed",
-  "created_at": "2026-11-20T04:12:40.000Z",
-  "data": {
-    "id": "c0ffee00-1234-4abc-8def-001122334455",
-    "name": "Term 3 fee reminder",
-    "status": "completed",
-    "total_recipients": 412,
-    "sent_count": 412,
-    "delivered_count": 398,
-    "failed_count": 14,
-    "cost_tzs": 10300
-  }
-}</div>
-  <div data-static data-title="message.inbound">{
-  "event": "message.inbound",
-  "created_at": "2026-11-05T11:02:10.000Z",
-  "data": {
-    "id": "a1b2c3d4-0000-4e5f-8a9b-c0d1e2f3a4b5",
-    "from_phone": "+255712345678",
-    "to": "BERMI",
-    "body": "STOP",
-    "received_at": "2026-11-05T11:02:09.700Z",
-    "opted_out": true
-  }
-}</div>
-  <h3 id="webhook-signatures">Verify signatures</h3>
+  <div class="endpoint"><span class="verb get">GET</span>/v1/wallet/packages<span class="auth">Live key or JWT</span></div>
+  <div class="endpoint"><span class="verb post">POST</span>/v1/wallet/buy<span class="auth">Live key or JWT</span></div>
+  <div class="endpoint"><span class="verb get">GET</span>/v1/wallet/payments/{id}<span class="auth">Live key or JWT</span></div>
+  <div data-static data-title="Buy 2,000 SMS with M-Pesa" data-lang="curl">curl -X POST https://api.bermiconnect.co.tz/v1/wallet/buy \
+  -H "Authorization: Bearer bc_live_..." -H "Content-Type: application/json" \
+  -d '{"sms":2000,"method":"mpesa","phone":"0754123456"}'
+# { "data": { "id": "...", "reference": "BC-LZ3K9A-1A2B", "status": "pending", "amount_tzs": 36000,
+#             "instructions": "Check your phone +255754123456: approve the payment ..." } }
+
+# then poll every 2 seconds until status is "completed" or "failed"
+curl https://api.bermiconnect.co.tz/v1/wallet/payments/PAYMENT_ID -H "Authorization: Bearer bc_live_..."</div>
+
+  <h3 id="sender-names">Sender names</h3>
   <div class="prose">
-    <p>Every request carries <code>X-Bermi-Signature: sha256=&lt;hex&gt;</code>, the HMAC-SHA256 of the raw request body keyed with your webhook secret. Compute it yourself and compare in constant time before trusting the payload. Hash the body bytes exactly as received; parsing and re-serialising JSON changes them.</p>
+    <p>Messages come from <code>BERMI</code> until you have your own name (3 to 11 letters or digits, for example <code>SHULEYETU</code>). Request one with <code>POST /v1/sender-ids</code>. It is sent for registration with the networks at once and starts as <code>pending</code>. The status is checked every 10 minutes and becomes <code>approved</code> or <code>rejected</code>. Once approved, pass it as <code>sender_id</code> when you send.</p>
   </div>
-  <div data-sample="webhook-verify"></div>
-  <p class="prose">Use <strong>Send test event</strong> in the dashboard (or <code>POST /webhooks/{id}/test</code>) to check your endpoint. Deliveries can arrive more than once or out of order, so make your handler idempotent on <code>data.id</code> + <code>event</code>.</p>
-</section>
-
-<!-- ===================================================== CAMPAIGNS -->
-<section id="campaigns">
-  <h2>Campaigns &amp; contacts</h2>
-  <div class="prose">
-    <p>Everything the dashboard does is available over the API with a <strong>live</strong> key: contacts, groups, templates, sender IDs, campaigns and webhooks. A typical school integration syncs its student information system into groups every night, then creates a campaign:</p>
-  </div>
-  <div data-sample="campaign-create"></div>
-  <div data-sample="campaign-send"></div>
-  <p class="prose">Use <code>POST /campaigns/estimate</code> with the same <code>group_ids</code> and <code>body</code> to get the recipient count, total segments and cost before sending. Every endpoint, with schemas, is in the <a href="reference.html">Reference</a>.</p>
-</section>
-
-<!-- ===================================================== ERRORS -->
-<section id="errors">
-  <h2>Errors</h2>
-  <p class="prose">Switch on <code>error.code</code>, not the message text; messages may change. Validation errors add a <code>details</code> array of <code>{ path, message }</code>.</p>
-  <div class="table-wrap"><table>
-    <thead><tr><th>HTTP</th><th>code</th><th>What happened</th><th>What to do</th></tr></thead>
-    <tbody>
-      <tr><td>400</td><td><code>validation_error</code></td><td>A field is missing or invalid (bad phone, empty message, more than 1000 recipients).</td><td>Fix the request; see <code>details</code>.</td></tr>
-      <tr><td>401</td><td><code>unauthorized</code></td><td>Missing, wrong, revoked or expired key or token.</td><td>Check the header and key prefix.</td></tr>
-      <tr><td>402</td><td><code>insufficient_balance</code></td><td>The wallet cannot cover the cost.</td><td>Top up, then retry.</td></tr>
-      <tr><td>403</td><td><code>forbidden</code></td><td>The key cannot use this endpoint (for example a test key on campaigns).</td><td>Use a live key or dashboard login.</td></tr>
-      <tr><td>404</td><td><code>not_found</code></td><td>The ID does not exist in your account.</td><td>Check the ID and account.</td></tr>
-      <tr><td>409</td><td><code>conflict</code></td><td>Duplicate (email, contact phone, sender ID) or wrong state (sending a completed campaign).</td><td>Read the current resource first.</td></tr>
-      <tr><td>422</td><td><code>sender_not_approved</code></td><td>The <code>sender_id</code> is pending, rejected or not yours.</td><td>Use <code>BERMI</code> until approval.</td></tr>
-      <tr><td>429</td><td><code>rate_limited</code></td><td>Too many requests.</td><td>Wait <code>Retry-After</code> seconds.</td></tr>
-      <tr><td>5xx</td><td><code>internal_error</code></td><td>Something failed on our side.</td><td>Retry GETs with backoff. Before retrying a send, list by <code>reference</code> to avoid duplicates.</td></tr>
-    </tbody>
-  </table></div>
-</section>
-
-<!-- ===================================================== RATE LIMITS -->
-<section id="rate-limits">
-  <h2>Rate limits</h2>
-  <div class="prose">
-    <p>Each API key may make <strong>100 requests per minute</strong>. Responses include <code>X-RateLimit-Limit</code> and <code>X-RateLimit-Remaining</code>; a <code>429</code> includes <code>Retry-After</code> in seconds.</p>
-    <p>Request limits are separate from sending speed. One request can carry 1000 recipients, so 100 requests a minute is up to 100,000 messages. Messages then leave our queue at the throughput agreed with the carrier, so very large sends spread over a few minutes. If you need a higher request limit, write to <a href="mailto:support@bermiconnect.co.tz">support@bermiconnect.co.tz</a>.</p>
-  </div>
-</section>
-
-<!-- ===================================================== TEST MODE -->
-<section id="test-mode">
-  <h2>Test mode</h2>
-  <div class="prose">
-    <p>Keys starting <code>bc_test_</code> run the full validation path (phone parsing, sender ID checks, segment counting, cost calculation) and store real message records, but:</p>
-    <ul class="plain">
-      <li>nothing is sent to the network and nothing is charged;</li>
-      <li>messages move <code>queued</code> → <code>sent</code> → <code>delivered</code> within a few seconds, and <code>message.delivered</code> webhooks fire, so you can test your handler end to end;</li>
-      <li>OTPs are stored and verifiable; read the code from the message via <code>GET /sms/{id}</code> while testing;</li>
-      <li>test keys are limited to <code>/sms</code>, <code>/otp</code> and <code>/balance</code>.</li>
-    </ul>
-    <p>For local development of Bermi Connect itself, <code>npm run mock-smsc</code> in the backend starts a mock SMPP server that returns 90% <code>DELIVRD</code> and 10% <code>UNDELIV</code>, so you can see failures and refunds too.</p>
-  </div>
-</section>
-
-<!-- ===================================================== SDKS -->
-<section id="sdks">
-  <h2>SDKs</h2>
-  <p class="prose">Official libraries with no runtime dependencies. They share method names, normalise errors into typed exceptions, retry safe GETs on <code>429</code>/<code>5xx</code>, and never retry a send.</p>
-  <div data-sample="install"></div>
-  <div class="table-wrap"><table>
-    <thead><tr><th>Method</th><th>JavaScript</th><th>Python</th><th>PHP</th></tr></thead>
-    <tbody>
-      <tr><td>Send</td><td><code>bc.sms.send({...})</code></td><td><code>bc.sms.send(to=, message=)</code></td><td><code>$bc-&gt;sms-&gt;send([...])</code></td></tr>
-      <tr><td>Get / list</td><td><code>sms.get(id)</code>, <code>sms.list()</code></td><td><code>sms.get(id)</code>, <code>sms.list()</code></td><td><code>sms-&gt;get($id)</code>, <code>sms-&gt;list()</code></td></tr>
-      <tr><td>OTP</td><td><code>otp.send()</code>, <code>otp.verify(id, code)</code></td><td><code>otp.send()</code>, <code>otp.verify()</code></td><td><code>otp-&gt;send()</code>, <code>otp-&gt;verify()</code></td></tr>
-      <tr><td>Balance</td><td><code>balance.get()</code></td><td><code>balance.get()</code></td><td><code>balance-&gt;get()</code></td></tr>
-      <tr><td>Webhook signature</td><td><code>webhooks.verifySignature()</code></td><td><code>verify_signature()</code></td><td><code>Webhooks::verifySignature()</code></td></tr>
-      <tr><td>Package</td><td><code>bermi-connect</code> (npm)</td><td><code>bermi_connect</code> (PyPI)</td><td><code>bermitechs/bermi-connect</code></td></tr>
-    </tbody>
-  </table></div>
-  <p class="prose">Any other language works with plain HTTP; the <a href="openapi.yaml">OpenAPI 3.1 file</a> can generate a client with tools like <code>openapi-generator</code>.</p>
+  <div data-static data-title="Request a sender name" data-lang="curl">curl -X POST https://api.bermiconnect.co.tz/v1/sender-ids \
+  -H "Authorization: Bearer bc_live_..." -H "Content-Type: application/json" \
+  -d '{"name":"SHULEYETU","purpose":"Fees and results for parents","sample_message":"Habari mzazi, matokeo ya muhula yametoka."}'
+# { "data": { "id": "...", "name": "SHULEYETU", "status": "pending", ... } }</div>
 </section>
 
 <!-- ===================================================== CHANGELOG -->
@@ -530,7 +403,7 @@ X-API-Key: bc_live_a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6</div>
   <h2>Changelog</h2>
   <ol class="changelog">
     <li><time datetime="2026-11-05">5 November 2026</time><h4>v1.0: public launch</h4>
-      <p class="prose">SMS send (single, bulk up to 1000, scheduled), message status and lists, OTP send and verify, balance, webhooks with HMAC signatures, campaigns, contacts and CSV import, sender ID requests, test keys. SDKs for JavaScript, Python and PHP. Direct SMPP delivery through Textify.</p></li>
+      <p class="prose">SMS send (single, bulk up to 1000, scheduled), message status and lists, OTP send and verify, balance, webhooks with HMAC signatures, campaigns, contacts and CSV import, sender ID requests, test keys. SDKs for JavaScript, Python and PHP. Direct SMPP delivery.</p></li>
     <li><time>Planned</time><h4>Next</h4>
       <p class="prose">Idempotency keys for safe retries of <code>POST /sms/send</code>, mobile money top-ups through the API, a second delivery route for failover.</p></li>
   </ol>

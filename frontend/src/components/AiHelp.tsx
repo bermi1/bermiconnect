@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { Sparkles, Scissors, Languages, Smile, Briefcase, PenLine, X, Check, Wand2 } from 'lucide-react';
+import { Sparkles, Scissors, Languages, Smile, Briefcase, PenLine, X, Check, Wand2, AlertTriangle } from 'lucide-react';
 import { api, ApiError, errMsg } from '../lib/api';
-import { analyse, gsmSuggestion, render, PRICE_TZS, type WriteAction } from '../lib/sms';
+import { analyse, textSuggestion, render, PRICE_TZS, type WriteAction } from '../lib/sms';
 import { tzs, int } from '../lib/format';
 import { Button, Spinner, cx } from './ui';
 
-export interface AiResult { text: string; length: number; segments: number; encoding: 'GSM7' | 'UCS2'; warnings: string[]; demo?: boolean }
+export interface AiResult { text: string; length: number; segments: number; encoding?: string; warnings: string[]; demo?: boolean }
 
 const OPTIONS: { action: WriteAction; label: string; icon: typeof Sparkles; needsText: boolean }[] = [
   { action: 'write', label: 'Write for me', icon: PenLine, needsText: false },
@@ -118,23 +118,26 @@ function AiSuggestion({ result, people, onUse, onDiscard }: { result: AiResult; 
   );
 }
 
-/** One-tap "Fix special characters" suggestion. Shown only when the fix changes something. */
-export function GsmFixHint({ value, onChange, recipients = 1 }: { value: string; onChange: (v: string) => void; recipients?: number }) {
-  const s = gsmSuggestion(value, recipients);
+/**
+ * One-tap "Use plain letters" fix. Only plain letters (A-Z, 0-9, basic punctuation) are delivered;
+ * anything else is changed or dropped before sending. Shown only when the text has such characters.
+ */
+export function TextFixHint({ value, onChange }: { value: string; onChange: (v: string) => void; recipients?: number }) {
+  const s = textSuggestion(value);
   if (!s) return null;
-  const perPerson = s.before.segments - s.after.segments;
   const n = s.changed;
   return (
-    <button type="button" onClick={() => onChange(s.text)}
-      className="press mt-2 w-full flex items-start gap-3 text-left rounded-xl border border-amber/50 bg-amber-50 px-3.5 py-2.5 hover:bg-amber-100">
-      <Wand2 className="h-4 w-4 mt-0.5 text-amber-700 shrink-0" />
-      <span className="text-[14px] leading-snug">
-        <b>Fix {n} special character{n === 1 ? '' : 's'}</b> ({s.chars.slice(0, 5).join(' ')})
-        {perPerson > 0
-          ? <> and save {perPerson} SMS per person{recipients > 1 ? ` (${tzs(perPerson * PRICE_TZS * recipients)})` : ''}</>
-          : s.after.encoding === 'GSM7' && s.before.encoding === 'UCS2' ? <> so your message uses standard SMS letters</> : <> with plain SMS letters</>}
-        {s.remaining.length > 0 && <span className="block text-[12px] text-ink-500">Emoji ({s.remaining.join(' ')}) still need Unicode. Remove them to save more.</span>}
+    <div className="mt-2 flex flex-col sm:flex-row sm:items-center gap-2 rounded-xl border border-amber/50 bg-amber-50 px-3.5 py-2.5" role="status">
+      <AlertTriangle className="h-4 w-4 text-amber-700 shrink-0 hidden sm:block" />
+      <span className="flex-1 text-[14px] leading-snug">
+        <b>{n} special character{n === 1 ? '' : 's'} will not arrive as typed.</b>{' '}
+        {s.chars.length > 0 && <>We change {s.chars.slice(0, 5).join(' ')} to plain letters. </>}
+        {s.removed.length > 0 && <>These are removed: {s.removed.slice(0, 6).join(' ')}. </>}
+        <span className="block text-[12px] text-ink-500">SMS only carries plain letters. Fix it now to see exactly what people get.</span>
       </span>
-    </button>
+      <button type="button" onClick={() => onChange(s.text)} className="btn btn-sm btn-outline press self-start sm:self-center bg-white">
+        <Wand2 className="h-4 w-4" />Fix it
+      </button>
+    </div>
   );
 }

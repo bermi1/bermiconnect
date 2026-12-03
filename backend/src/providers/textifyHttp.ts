@@ -44,7 +44,7 @@ export class TextifyHttpProvider implements SmsProvider {
           log.error({ code: e.code }, 'Textify account balance too low: top up the Bermi Textify account');
           throw e;
         }
-        throw new PermanentSendError(`textify_${e.code}`.slice(0, 60), e.message);
+        throw new PermanentSendError(`upstream_${e.code}`.slice(0, 60), e.message);
       }
       throw e;
     }

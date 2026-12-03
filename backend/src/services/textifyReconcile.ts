@@ -76,7 +76,7 @@ export async function reconcileTextifyHttp(maxPages = 5): Promise<{ checked: num
     if (!u) continue;
     if (FINAL_OK.has(u.status)) { await finalizeMessage(m.id, 'delivered'); finalized++; }
     else if (FINAL_BAD.has(u.status)) {
-      await finalizeMessage(m.id, 'failed', `textify:${(u.failure_reason || u.status).slice(0, 60)}`);
+      await finalizeMessage(m.id, 'failed', `upstream:${(u.failure_reason || u.status).slice(0, 60)}`);
       finalized++;
     }
   }

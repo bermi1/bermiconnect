@@ -22,7 +22,8 @@ const jwtOnly = auth('jwt');
 
 /* ---------------------------------------------------------------- sender IDs */
 
-const SENDER_COLS = 'id, name, purpose, sample_message, status, textify_status, synced_at, created_at';
+// customer-facing columns: never expose upstream (textify_*) fields
+const SENDER_COLS = 'id, name, purpose, sample_message, status, synced_at, created_at';
 const senderSchema = z.object({
   name: z
     .string()
@@ -279,7 +280,7 @@ accountRouter.get('/wallet/packages', dash, async (_req, res) => {
     tiers: priceTiers(),
     packages: config.smsPackages.map((n) => quote(n)),
     methods: PAYMENT_METHODS,
-    provider: getPaymentProvider().name,
+    sandbox: getPaymentProvider().name === 'sandbox',
   });
 });
 
@@ -332,7 +333,7 @@ accountRouter.get('/admin/sender-ids', jwtOnly, requireAdmin, async (req, res) =
   if (status) w.add('s.status = ?', status);
   const total = await queryOne<{ n: number }>(`SELECT count(*)::int AS n FROM sender_ids s ${w.sql}`, w.params);
   const rows = await query(
-    `SELECT s.id, s.name, s.purpose, s.sample_message, s.status, s.textify_status, s.sync_error, s.synced_at, s.created_at, s.account_id, a.name AS account_name
+    `SELECT s.id, s.name, s.purpose, s.sample_message, s.status, s.textify_status AS upstream_status, s.sync_error, s.synced_at, s.created_at, s.account_id, a.name AS account_name
      FROM sender_ids s JOIN accounts a ON a.id = s.account_id ${w.sql}
      ORDER BY s.created_at LIMIT ${limit} OFFSET ${offset}`,
     w.params,
@@ -363,27 +364,36 @@ accountRouter.post('/admin/accounts/:id/credit', jwtOnly, requireAdmin, async (r
   ok(res, { account_id: req.params.id, balance_tzs: balance });
 });
 
-/** Upstream (Textify) status for the admin page. */
-accountRouter.get('/admin/textify', jwtOnly, requireAdmin, async (_req, res) => {
+async function upstreamBalance() {
+  const api = textifyApi();
+  const b = api ? await api.getBalance().catch(() => null) : null;
+  return b ? { available: true, credits: b.credits } : { available: false, note: 'Upstream balance API not documented yet (adapter pending).' };
+}
+
+/** Upstream (Textify) status for the Bermi admin page. Paths and labels stay generic. */
+accountRouter.get('/admin/upstream', jwtOnly, requireAdmin, async (_req, res) => {
   const api = textifyApi();
   const linkStatus = await redis.get(SMPP_STATUS_KEY).catch(() => null);
-  const balance = api ? await api.getBalance().catch(() => null) : null;
   const counts = await query<{ status: string; n: number }>('SELECT status, count(*)::int AS n FROM sender_ids GROUP BY status');
   const errors = await query(`SELECT s.id, s.name, s.sync_error, a.name AS account_name FROM sender_ids s JOIN accounts a ON a.id = s.account_id
     WHERE s.sync_error IS NOT NULL ORDER BY s.created_at DESC LIMIT 20`);
   ok(res, {
-    provider: config.smsProvider,
-    upstream_status: linkStatus === 'bound' ? 'connected' : linkStatus ? 'down' : 'unknown',
+    route: config.smsProvider === 'log' ? 'log' : config.smsProvider === 'textify_http' ? 'http' : 'smpp',
+    upstream: linkStatus === 'bound' ? 'ok' : linkStatus ? 'down' : 'unknown',
     api_configured: !!api,
     default_sender_id: config.defaultSenderId,
-    balance: balance ? { available: true, credits: balance.credits } : { available: false, note: 'Textify has not published its credits API yet (TODO adapter).' },
+    balance: await upstreamBalance(),
     sender_sync: await lastSenderSync(),
     sender_counts: Object.fromEntries(counts.map((c) => [c.status, c.n])),
     sender_errors: errors,
   });
 });
 
-accountRouter.post('/admin/textify/sync-senders', jwtOnly, requireAdmin, async (_req, res) => {
+accountRouter.get('/admin/upstream/balance', jwtOnly, requireAdmin, async (_req, res) => {
+  ok(res, await upstreamBalance());
+});
+
+accountRouter.post('/admin/upstream/sync-senders', jwtOnly, requireAdmin, async (_req, res) => {
   ok(res, await syncSenderNames());
 });
 

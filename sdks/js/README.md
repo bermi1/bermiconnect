@@ -77,7 +77,23 @@ Always verify against the **raw** body. `bc.webhooks.verifySignature(...)` is th
 ### Helpers
 
 - `normalizePhone("0712 345 678")` returns `"+255712345678"` (or `null`)
-- `countSegments(text)` returns `{ encoding: "GSM7" | "UCS2", segments, length }` using the billing rules
+- `countSegments(text)` returns `{ encoding: "GSM7", segments, length, removed }` using the billing rule below
+- `cleanText(text)` returns `{ text, removed }`: the text exactly as it will be delivered
+
+Only plain ASCII text is delivered: curly quotes, dashes and accents are replaced, emoji and other symbols are removed. 1 SMS = 160 characters of the cleaned text (`ceil(length / 160)`).
+
+### Sender names and buying SMS
+
+```ts
+await bc.senderIds.request({ name: "SHULEYETU", purpose: "Fees and results", sample_message: "Habari mzazi, ..." }); // status "pending"
+const names = await bc.senderIds.list({ status: "approved" });
+
+const { packages, methods } = await bc.wallet.packages();      // 500 / 2,000 / 10,000 SMS at TZS 18
+let p = await bc.wallet.buy({ sms: 2000, method: "mpesa", phone: "0754123456" });
+while (p.status === "pending") { await new Promise((r) => setTimeout(r, 2000)); p = await bc.wallet.payment(p.id); }
+```
+
+These need a live key (`bc_live_`).
 
 ### Test mode
 

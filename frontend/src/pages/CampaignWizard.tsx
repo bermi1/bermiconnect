@@ -77,7 +77,7 @@ export default function CampaignWizard() {
   return (
     <div className="animate-rise max-w-5xl">
       <div className="flex items-center gap-3 mb-5">
-        <Link to="/app/campaigns" className="h-10 w-10 grid place-items-center rounded-xl hover:bg-ink/5 -ml-2" aria-label="Back to campaigns"><ChevronLeft className="h-5 w-5" /></Link>
+        <Link to="/app/send" className="h-10 w-10 grid place-items-center rounded-xl hover:bg-ink/5 -ml-2" aria-label="Back to Send"><ChevronLeft className="h-5 w-5" /></Link>
         <h1 className="text-[24px] sm:text-[28px] font-extrabold tracking-tight">New campaign</h1>
       </div>
 

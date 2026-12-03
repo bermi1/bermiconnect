@@ -18,6 +18,8 @@ final class BermiConnect
     public readonly Resource\Sms $sms;
     public readonly Resource\Otp $otp;
     public readonly Resource\Balance $balance;
+    public readonly Resource\SenderIds $senderIds;
+    public readonly Resource\Wallet $wallet;
     public readonly Webhooks $webhooks;
     public readonly bool $testMode;
 
@@ -40,6 +42,8 @@ final class BermiConnect
         $this->sms = new Resource\Sms($this);
         $this->otp = new Resource\Otp($this);
         $this->balance = new Resource\Balance($this);
+        $this->senderIds = new Resource\SenderIds($this);
+        $this->wallet = new Resource\Wallet($this);
         $this->webhooks = new Webhooks();
     }
 
@@ -112,5 +116,41 @@ final class BermiConnect
             return '+' . $defaultCountry . $s;
         }
         return null;
+    }
+
+    private const REPLACE = ["\u{2018}" => "'", "\u{2019}" => "'", "\u{201C}" => '"', "\u{201D}" => '"', "\u{2013}" => '-',
+        "\u{2014}" => '-', "\u{2026}" => '...', "\u{00A0}" => ' ', "\t" => ' ', "\r" => '', "\u{2022}" => '-', "\u{00D7}" => 'x',
+        "\u{20AC}" => 'EUR', "\u{00A3}" => 'GBP', "\u{00DF}" => 'ss'];
+
+    /**
+     * The text as it will be delivered: plain ASCII only (symbols replaced, accents stripped, the rest removed).
+     * @return array{text:string, removed:list<string>}
+     */
+    public static function cleanText(string $text): array
+    {
+        $out = '';
+        $removed = [];
+        foreach (preg_split('//u', $text, -1, PREG_SPLIT_NO_EMPTY) ?: [] as $ch) {
+            if ($ch === "\n" || (strlen($ch) === 1 && $ch >= ' ' && $ch <= '~')) { $out .= $ch; continue; }
+            $rep = self::REPLACE[$ch] ?? null;
+            if ($rep === null && class_exists(\Normalizer::class)) {
+                $base = preg_replace('/\p{Mn}+/u', '', (string) \Normalizer::normalize($ch, \Normalizer::FORM_D));
+                if ($base !== $ch && $base !== '' && preg_match('/^[ -~]+$/', (string) $base)) { $rep = $base; }
+            }
+            if ($rep === null) { if (!in_array($ch, $removed, true)) { $removed[] = $ch; } }
+            else { $out .= $rep; }
+        }
+        return ['text' => $out, 'removed' => $removed];
+    }
+
+    /**
+     * Count SMS the way the API bills: ceil(length / 160) on the cleaned plain-ASCII text, at least 1.
+     * @return array{encoding:string, length:int, segments:int, removed:list<string>}
+     */
+    public static function countSegments(string $text): array
+    {
+        $c = self::cleanText($text);
+        $n = strlen($c['text']);
+        return ['encoding' => 'GSM7', 'length' => $n, 'segments' => max(1, (int) ceil($n / 160)), 'removed' => $c['removed']];
     }
 }

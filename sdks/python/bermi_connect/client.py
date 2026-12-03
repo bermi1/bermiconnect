@@ -4,6 +4,7 @@ import hmac
 import json
 import re
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -151,6 +152,39 @@ def verify_signature(raw_body: Union[bytes, str], signature_header: Optional[str
     return hmac.compare_digest(provided, expected)
 
 
+class _SenderIds:
+    def __init__(self, http: _Http):
+        self._http = http
+
+    def request(self, name: str, purpose: Optional[str] = None, sample_message: Optional[str] = None) -> Dict[str, Any]:
+        """Ask for your own sender name (3-11 characters). It starts "pending" until approved."""
+        return self._http.request("POST", "/sender-ids", _clean({"name": name, "purpose": purpose, "sample_message": sample_message}))["data"]
+
+    def list(self, status: Optional[str] = None) -> List[Dict[str, Any]]:
+        return self._http.request("GET", "/sender-ids", query={"status": status})["data"]
+
+    def get(self, sender_id: str) -> Dict[str, Any]:
+        return self._http.request("GET", "/sender-ids/" + urllib.parse.quote(sender_id, safe=""))["data"]
+
+
+class _Wallet:
+    def __init__(self, http: _Http):
+        self._http = http
+
+    def packages(self) -> Dict[str, Any]:
+        return self._http.request("GET", "/wallet/packages")["data"]
+
+    def quote(self, sms: int) -> Dict[str, Any]:
+        return self._http.request("POST", "/wallet/quote", {"sms": sms})["data"]
+
+    def buy(self, sms: int, method: str, phone: Optional[str] = None) -> Dict[str, Any]:
+        """Start a purchase (method: mpesa, airtel, mixx, halopesa, tpesa, card). Poll payment(id) while "pending"."""
+        return self._http.request("POST", "/wallet/buy", _clean({"sms": sms, "method": method, "phone": phone}))["data"]
+
+    def payment(self, payment_id: str) -> Dict[str, Any]:
+        return self._http.request("GET", "/wallet/payments/" + urllib.parse.quote(payment_id, safe=""))["data"]
+
+
 class _Webhooks:
     verify_signature = staticmethod(verify_signature)
     verifySignature = staticmethod(verify_signature)
@@ -170,6 +204,8 @@ class BermiConnect:
         self.sms = _Sms(self._http)
         self.otp = _Otp(self._http)
         self.balance = _Balance(self._http)
+        self.sender_ids = _SenderIds(self._http)
+        self.wallet = _Wallet(self._http)
         self.webhooks = _Webhooks()
 
 
@@ -193,20 +229,38 @@ def normalize_phone(value: str, default_country: str = "255") -> Optional[str]:
     return None
 
 
-_GSM7 = set("@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà")
-_GSM7_EXT = set("^{}\\[~]|€\f")
+# Only plain ASCII is delivered: common symbols are replaced, accents stripped, anything else removed.
+_REPLACE = {"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"', "\u2013": "-", "\u2014": "-",
+            "\u2026": "...", "\u00a0": " ", "\t": " ", "\r": "", "\u2022": "-", "\u00d7": "x",
+            "\u20ac": "EUR", "\u00a3": "GBP", "\u00df": "ss"}
+
+
+def _plain(ch: str) -> bool:
+    return ch == "\n" or " " <= ch <= "~"
+
+
+def clean_text(text: str) -> Dict[str, Any]:
+    """The text as it will be delivered (plain ASCII), plus the characters that were removed."""
+    out, removed = [], []
+    for ch in text:
+        if _plain(ch):
+            out.append(ch)
+            continue
+        rep = _REPLACE.get(ch)
+        if rep is None:
+            base = "".join(c for c in unicodedata.normalize("NFD", ch) if not unicodedata.combining(c))
+            if base != ch and base and all(_plain(c) for c in base):
+                rep = base
+        if rep is None:
+            if ch not in removed:
+                removed.append(ch)
+        else:
+            out.append(rep)
+    return {"text": "".join(out), "removed": removed}
 
 
 def count_segments(text: str) -> Dict[str, Any]:
-    """Return {"encoding", "segments", "length"} using the same rules the API bills with."""
-    septets = 0
-    for ch in text:
-        if ch in _GSM7:
-            septets += 1
-        elif ch in _GSM7_EXT:
-            septets += 2
-        else:
-            units = len(text.encode("utf-16-le")) // 2
-            return {"encoding": "UCS2", "length": units, "segments": 1 if units <= 70 else -(-units // 67)}
-    segs = 0 if septets == 0 else (1 if septets <= 160 else -(-septets // 153))
-    return {"encoding": "GSM7", "length": septets, "segments": segs}
+    """Count SMS the way the API bills: ceil(length / 160) on the cleaned plain-ASCII text, at least 1."""
+    c = clean_text(text)
+    n = len(c["text"])
+    return {"encoding": "GSM7", "length": n, "segments": max(1, -(-n // 160)), "removed": c["removed"]}

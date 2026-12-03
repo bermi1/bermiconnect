@@ -28,17 +28,20 @@ export const config = {
   corsOrigins: str('CORS_ORIGINS', '*'),
   smsProvider: str('SMS_PROVIDER', 'textify_smpp') as 'textify_smpp' | 'textify_http' | 'log',
   smpp: {
-    host: str('TEXTIFY_SMPP_HOST', 'localhost'),
-    port: num('TEXTIFY_SMPP_PORT', 2775),
+    host: str('TEXTIFY_SMPP_HOST', 'smpp.textify.africa'),
+    port: num('TEXTIFY_SMPP_PORT', 2776),
     systemId: str('TEXTIFY_SMPP_SYSTEM_ID', 'bermi'),
     password: str('TEXTIFY_SMPP_PASSWORD', 'secret'),
     systemType: str('TEXTIFY_SMPP_SYSTEM_TYPE', ''),
     // Textify requires TLS (smpp.textify.africa:2776). Set false only for the local mock SMSC.
     tls: bool('TEXTIFY_SMPP_TLS', true),
+    /** skip TLS certificate checks (self-signed test SMSC only; never in production) */
+    tlsInsecure: bool('TEXTIFY_SMPP_TLS_INSECURE', false),
     /** long messages: 'payload' = one submit_sm with message_payload (Textify); 'udh' = 153-char concatenated parts */
     longMode: (str('TEXTIFY_SMPP_LONG_MODE', 'payload') === 'udh' ? 'udh' : 'payload') as 'payload' | 'udh',
     tps: Math.max(1, num('TEXTIFY_SMPP_TPS', 50)),
-    enquireLinkMs: num('TEXTIFY_SMPP_ENQUIRE_LINK_MS', 30000),
+    // Textify drops the link after 3 min of silence and wants enquire_link at most every 60 s
+    enquireLinkMs: Math.min(60_000, Math.max(5_000, num('TEXTIFY_SMPP_ENQUIRE_LINK_MS', 30000))),
   },
   smsPriceTzs: num('SMS_PRICE_TZS', 18),
   // TODO(textify): DEFAULT_SENDER_ID must be a sender name APPROVED on Bermi Techs' Textify account,

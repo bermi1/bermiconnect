@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import {
-  BermiConnect, normalizePhone, countSegments,
+  BermiConnect, normalizePhone, countSegments, cleanText,
   InsufficientBalanceError, SenderNotApprovedError, RateLimitError, AuthenticationError, NotFoundError,
 } from "../src/index.ts";
 
@@ -129,14 +129,30 @@ test("normalizePhone", () => {
   assert.equal(normalizePhone("abc"), null);
 });
 
-test("countSegments", () => {
-  assert.deepEqual(countSegments("a".repeat(160)), { encoding: "GSM7", length: 160, segments: 1 });
+test("countSegments: plain ASCII, ceil(len/160)", () => {
+  assert.deepEqual(countSegments("a".repeat(160)), { encoding: "GSM7", length: 160, segments: 1, removed: [] });
   assert.equal(countSegments("a".repeat(161)).segments, 2);
-  assert.equal(countSegments("a".repeat(306)).segments, 2);
-  assert.equal(countSegments("a".repeat(307)).segments, 3);
-  assert.equal(countSegments("€".repeat(80)).segments, 1); // 160 septets
-  assert.equal(countSegments("Habari 👋").encoding, "UCS2");
-  assert.equal(countSegments("x".repeat(70) + "").segments, 1);
-  assert.equal(countSegments("ü" + "x".repeat(69)).encoding, "GSM7");
-  assert.equal(countSegments("ś" + "x".repeat(70)).segments, 2);
+  assert.equal(countSegments("a".repeat(320)).segments, 2);
+  assert.equal(countSegments("a".repeat(321)).segments, 3);
+  assert.equal(countSegments("").segments, 1);
+  const e = countSegments("Habari \u{1F44B}");
+  assert.equal(e.encoding, "GSM7");
+  assert.equal(e.length, 7);
+  assert.deepEqual(e.removed, ["\u{1F44B}"]);
+  assert.equal(countSegments("\u2019".repeat(160)).segments, 1); // curly quote -> '
+  assert.equal(countSegments("\u015B" + "x".repeat(159)).segments, 1); // s-acute -> s, still 160
+  assert.equal(cleanText("Caf\u00E9 \u2014 ok").text, "Cafe - ok");
+});
+
+test("senderIds.request and wallet.buy hit the right endpoints", async () => {
+  const { f, calls } = mockFetch((c) => ({
+    status: c.init.method === "POST" ? 201 : 200,
+    body: { data: c.url.includes("/sender-ids") ? { id: "s1", name: "SHULE", status: "pending" } : { id: "p1", status: "pending", sms_count: 500 } },
+  }));
+  const c = new BermiConnect({ apiKey: "bc_live_x", baseUrl: BASE, fetch: f });
+  assert.equal((await c.senderIds.request({ name: "SHULE", purpose: "fees" })).status, "pending");
+  assert.equal((await c.wallet.buy({ sms: 500, method: "mpesa", phone: "0712345678" })).id, "p1");
+  await c.wallet.payment("p1");
+  assert.deepEqual(calls.map((x) => `${x.init.method} ${x.url.replace(BASE, "")}`), ["POST /sender-ids", "POST /wallet/buy", "GET /wallet/payments/p1"]);
+  assert.deepEqual(JSON.parse(String(calls[1].init.body)), { sms: 500, method: "mpesa", phone: "0712345678" });
 });

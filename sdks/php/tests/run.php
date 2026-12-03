@@ -109,5 +109,27 @@ check('normalizePhone', function () {
     eq(BermiConnect::normalizePhone('0712'), null);
 });
 
+check('countSegments (plain ASCII, 160)', function () {
+    eq(BermiConnect::countSegments(str_repeat('a', 160))['segments'], 1);
+    eq(BermiConnect::countSegments(str_repeat('a', 161))['segments'], 2);
+    eq(BermiConnect::countSegments(str_repeat('a', 321))['segments'], 3);
+    $e = BermiConnect::countSegments("Habari \u{1F44B}");
+    eq([$e['length'], $e['removed']], [7, ["\u{1F44B}"]]);
+    eq(BermiConnect::cleanText("Caf\u{00E9} \u{2014} ok")['text'], 'Cafe - ok');
+});
+
+check('senderIds.request / wallet.buy / wallet.payment', function () use ($base) {
+    $t = new MockTransport();
+    $t->queue[] = ['status' => 201, 'body' => ['data' => ['id' => 's1', 'status' => 'pending']]];
+    $t->queue[] = ['status' => 201, 'body' => ['data' => ['id' => 'p1', 'status' => 'pending']]];
+    $t->queue[] = ['status' => 200, 'body' => ['data' => ['id' => 'p1', 'status' => 'completed']]];
+    $bc = new BermiConnect('bc_live_x', ['base_url' => $base, 'transport' => $t]);
+    eq($bc->senderIds->request(['name' => 'SHULE', 'purpose' => 'fees'])['status'], 'pending');
+    eq($bc->wallet->buy(['sms' => 500, 'method' => 'mpesa', 'phone' => '0712345678'])['id'], 'p1');
+    eq($bc->wallet->payment('p1')['status'], 'completed');
+    eq($t->calls[0]['url'], "$base/sender-ids");
+    eq($t->calls[2]['url'], "$base/wallet/payments/p1");
+});
+
 echo "\n$passed passed, $failures failed\n";
 exit($failures ? 1 : 0);

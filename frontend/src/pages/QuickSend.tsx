@@ -59,7 +59,7 @@ export default function QuickSend() {
         <p className="mt-2 text-ink-500">{done.messages?.length ?? phones.valid.length} messages · {tzs(done.total_cost_tzs)} charged. Delivery updates appear in the message log.</p>
         <div className="mt-8 flex flex-col sm:flex-row gap-3 justify-center">
           <Button size="lg" onClick={() => { setDone(null); setTo(''); setBody(''); }}>Send another</Button>
-          <Link to="/app/messages" className="btn btn-lg btn-outline">Open message log</Link>
+          <Link to="/app/reports?tab=messages" className="btn btn-lg btn-outline">See the report</Link>
         </div>
       </div>
     );

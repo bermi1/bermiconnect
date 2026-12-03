@@ -1,7 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import { FileText } from 'lucide-react';
-import { Link } from 'react-router-dom';
-import { AiHelp, GsmFixHint } from './AiHelp';
+import { AiHelp, TextFixHint } from './AiHelp';
 import { analyse, render, TAGS, PRICE_TZS } from '../lib/sms';
 import { useTemplates } from '../lib/hooks';
 import { PRESET_TEMPLATES } from '../lib/presets';
@@ -18,9 +17,7 @@ export function SegmentMeter({ body, recipients = 1, compact }: { body: string; 
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-ink-500">
         <span><b className="text-ink tabular-nums">{info.length}</b> characters</span>
         <span><b className="text-ink tabular-nums">{info.segments}</b> SMS {info.segments === 1 ? 'part' : 'parts'}</span>
-        <span className={cx('rounded-md px-1.5 py-0.5 text-[12px] font-semibold', info.encoding === 'UCS2' ? 'bg-amber-100 text-amber-700' : 'bg-brand-50 text-brand-700')}>
-          {info.encoding === 'GSM7' ? 'Standard letters' : 'Special letters'}
-        </span>
+        {info.changed > 0 && <span className="rounded-md px-1.5 py-0.5 text-[12px] font-semibold bg-amber-100 text-amber-700">{info.changed} special character{info.changed === 1 ? '' : 's'}</span>}
         <span className="ml-auto font-semibold text-ink tabular-nums">
           {recipients > 1 ? <>≈ {tzs(cost)} <span className="font-normal text-ink-500">for {int(recipients)}</span></> : <>{tzs(cost)} each</>}
         </span>
@@ -28,7 +25,7 @@ export function SegmentMeter({ body, recipients = 1, compact }: { body: string; 
       <div className="mt-2.5 flex gap-1" aria-hidden>
         {Array.from({ length: Math.max(info.segments, 1) }).map((_, i) => (
           <div key={i} className="h-1.5 flex-1 rounded-full bg-ink/10 overflow-hidden">
-            <div className={cx('h-full rounded-full', info.encoding === 'UCS2' ? 'bg-amber' : 'bg-brand')}
+            <div className={cx('h-full rounded-full', info.changed > 0 ? 'bg-amber' : 'bg-brand')}
               style={{ width: `${i < info.segments - 1 ? 100 : ratio * 100}%` }} />
           </div>
         ))}
@@ -36,9 +33,7 @@ export function SegmentMeter({ body, recipients = 1, compact }: { body: string; 
       <p className="mt-2 text-[12px] text-ink-500">
         {info.segments === 0
           ? `Up to 160 characters fit in one SMS (TZS ${PRICE_TZS}).`
-          : info.encoding === 'UCS2'
-            ? <>Special characters ({info.nonGsm.join(' ')}) shrink each SMS to 70 characters. {info.remaining} left in this part.</>
-            : <>{info.remaining} characters left before the next SMS part.</>}
+          : <>{info.remaining} characters left before the next SMS part. Every 160 characters is one SMS.</>}
       </p>
     </div>
   );
@@ -102,7 +97,7 @@ export function Composer({ value, onChange, recipients, error, extraTags = [], h
       <Textarea ref={ref} rows={rows} value={value} onChange={(e) => onChange(e.target.value)} invalid={!!error}
         placeholder={placeholder ?? 'Habari {{first_name}}, ...'} aria-label="Message" className="text-base" />
       {error && <p className="err">{error}</p>}
-      <GsmFixHint value={value} onChange={onChange} recipients={recipients} />
+      <TextFixHint value={value} onChange={onChange} recipients={recipients} />
       <div className="mt-3"><SegmentMeter body={value} recipients={recipients} /></div>
 
       <Modal open={pick} onClose={() => setPick(false)} title="Pick a template" size="lg">

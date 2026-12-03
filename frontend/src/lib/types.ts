@@ -1,6 +1,6 @@
 export type AccountType = 'school' | 'business' | 'developer' | 'other';
 
-export interface User { id: string; account_id: string; name: string; email: string; role: 'owner' | 'admin' | 'member'; created_at?: string }
+export interface User { id: string; account_id: string; name: string; email: string; role: 'owner' | 'admin' | 'member'; created_at?: string; is_admin?: boolean }
 export interface Account { id: string; name: string; type: AccountType; phone?: string; balance_tzs: number | string; created_at?: string }
 export interface AuthResult { token: string; user: User; account: Account }
 
@@ -16,7 +16,27 @@ export interface Contact {
 }
 export interface Group { id: string; name: string; description?: string | null; created_at?: string; contact_count?: number; member_count?: number }
 export interface Template { id: string; name: string; body: string; created_at?: string }
-export interface SenderId { id: string; name: string; purpose?: string; status: 'pending' | 'approved' | 'rejected'; created_at?: string }
+export interface SenderId { id: string; name: string; purpose?: string | null; sample_message?: string | null; status: 'pending' | 'approved' | 'rejected'; synced_at?: string | null; created_at?: string }
+
+/* Buy SMS */
+export interface Quote { sms: number; price_per_sms_tzs: number; amount_tzs: number; credit_tzs: number; bonus_tzs: number }
+export interface PayMethod { id: 'mpesa' | 'airtel' | 'mixx' | 'halopesa' | 'tpesa' | 'card'; label: string; kind: 'mobile' | 'card' }
+export interface Packages { price_per_sms_tzs: number; min_sms: number; tiers: { min_sms: number; price_tzs: number }[]; packages: Quote[]; methods: PayMethod[]; sandbox: boolean }
+export interface Payment {
+  id: string; reference: string; sandbox?: boolean; method: string; phone?: string | null; sms_count: number; amount_tzs: number | string; credit_tzs: number | string;
+  status: 'pending' | 'completed' | 'failed' | 'cancelled'; checkout_url?: string | null; instructions?: string | null; failure_reason?: string | null;
+  created_at: string; completed_at?: string | null; balance_tzs?: number | string;
+}
+
+/* Admin */
+export interface SenderSync { at: string; ok: boolean; upstream: number; updated: number; registered: number; error?: string }
+export interface UpstreamStatus {
+  route: 'smpp' | 'http' | 'log'; upstream: 'ok' | 'down' | 'unknown'; api_configured: boolean; default_sender_id: string;
+  balance: { available: true; credits: number } | { available: false; note?: string };
+  sender_sync: SenderSync | null; sender_counts: Record<string, number>;
+  sender_errors: { id: string; name: string; sync_error: string; account_name: string }[];
+}
+export interface AdminSenderId extends SenderId { upstream_status?: string | null; sync_error?: string | null; account_id: string; account_name: string }
 
 export type CampaignStatus = 'draft' | 'scheduled' | 'sending' | 'completed' | 'failed' | 'cancelled';
 export interface Campaign {

@@ -1,7 +1,7 @@
 // Spreadsheet reading for "Send from Excel". Everything runs in the browser; nothing is uploaded
 // until the person presses Send. Uses SheetJS (xlsx 0.18.5).
 import * as XLSX from 'xlsx';
-import { cleanPhoneCell, fixGsm, pickRowPhone, renderRow, type PhoneCell } from './smsText';
+import { cleanPhoneCell, sanitizeSms, pickRowPhone, renderRow, type PhoneCell } from './smsText';
 
 export type Cell = string | number | boolean | null;
 
@@ -218,7 +218,7 @@ export function buildSend(sheet: SheetData, headerRow: number, cols: Column[], p
     const values: Record<string, string> = {};
     for (const c of cols) {
       const v = (sheet.text[i]?.[c.index] ?? '').trim();
-      const f = fixGsm(v);
+      const f = sanitizeSms(v);
       out.fixedChars += f.changed;
       values[c.name] = f.text;
     }

@@ -242,22 +242,26 @@
   }
 
   // ------------------------------------------------------------ segment math (mirrors backend billing)
-  var GSM = "@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà";
-  var EXT = "^{}\\[~]|€\f";
+  // Only plain ASCII is delivered: common symbols are replaced, accents stripped, the rest removed.
+  // 1 SMS = 160 characters of the cleaned text: ceil(length / 160).
+  var REPLACE = { "\u2018": "'", "\u2019": "'", "\u201C": '"', "\u201D": '"', "\u2013": "-", "\u2014": "-", "\u2026": "...",
+    "\u00A0": " ", "\t": " ", "\r": "", "\u2022": "-", "\u00D7": "x", "\u20AC": "EUR", "\u00A3": "GBP", "\u00DF": "ss" };
+  function plain(ch) { return ch === "\n" || (ch >= " " && ch <= "~"); }
   function segments(text) {
-    var sept = 0, bad = null;
+    var out = "", removed = [], changed = 0;
     for (var ch of text) {
-      if (GSM.indexOf(ch) >= 0) sept += 1;
-      else if (EXT.indexOf(ch) >= 0) sept += 2;
-      else { bad = ch; break; }
+      if (plain(ch)) { out += ch; continue; }
+      changed++;
+      var rep = REPLACE[ch];
+      if (rep === undefined) {
+        var base = ch.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+        if (base !== ch && Array.from(base).every(plain)) rep = base;
+      }
+      if (rep === undefined) { if (removed.indexOf(ch) < 0) removed.push(ch); }
+      else out += rep;
     }
-    if (bad === null) {
-      var s = sept === 0 ? 0 : sept <= 160 ? 1 : Math.ceil(sept / 153);
-      var cap = s <= 1 ? 160 : s * 153;
-      return { enc: "GSM7", len: sept, seg: s, cap: cap, per: s <= 1 ? 160 : 153 };
-    }
-    var u = text.length, s2 = u <= 70 ? 1 : Math.ceil(u / 67);
-    return { enc: "UCS2", len: u, seg: s2, cap: s2 <= 1 ? 70 : s2 * 67, per: s2 <= 1 ? 70 : 67, culprit: bad };
+    var len = out.length, s = Math.max(1, Math.ceil(len / 160));
+    return { enc: "GSM7", text: out, len: len, seg: s, cap: s * 160, per: 160, removed: removed, changed: changed };
   }
 
   function composer() {
@@ -274,9 +278,9 @@
     function update() {
       var text = ta.value;
       var r = segments(text);
-      bubble.textContent = text || "Your message preview appears here.";
-      encEl.textContent = r.enc === "GSM7" ? "GSM-7" : "UCS-2";
-      encEl.classList.toggle("ucs2", r.enc === "UCS2");
+      bubble.textContent = r.text || "Your message preview appears here.";
+      encEl.textContent = "Plain text";
+      encEl.classList.toggle("ucs2", r.removed.length > 0);
       lenEl.textContent = r.len + " / " + r.cap;
       segCount.textContent = r.seg;
       costEl.innerHTML = "TZS " + (r.seg * price).toLocaleString("en-US") + "<small>per recipient</small>";
@@ -290,11 +294,12 @@
           if (fill < 100) { b.className = "partial"; b.style.setProperty("--fill", fill + "%"); }
         }
         if (r.seg === 0) { b.className = "partial"; b.style.setProperty("--fill", "0%"); }
-        if (r.enc === "UCS2") b.classList.add("over");
+        if (r.removed.length) b.classList.add("over");
         segEl.appendChild(b);
       }
-      if (r.enc === "UCS2") note.textContent = "“" + r.culprit + "” is outside the GSM-7 alphabet, so the whole message switches to UCS-2 (70 characters per SMS).";
-      else if (r.seg > 1) note.textContent = "Long messages are split into " + r.seg + " parts of 153 characters and joined on the phone.";
+      if (r.removed.length) note.textContent = r.removed.join(" ") + " will be removed: only plain text is delivered. The preview shows what arrives.";
+      else if (r.changed) note.textContent = "Curly quotes, dashes or accents were swapped for plain ones. The preview shows what arrives.";
+      else if (r.seg > 1) note.textContent = "Long messages are billed as " + r.seg + " SMS (160 characters each) and arrive as one message.";
       else note.textContent = "";
     }
     ta.addEventListener("input", update);

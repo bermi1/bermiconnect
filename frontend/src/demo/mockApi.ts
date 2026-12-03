@@ -2,7 +2,7 @@
 // Seeded from a snapshot of a real run against the backend (demo school data).
 // Changes live in memory for the session only. Enabled only when VITE_DEMO=1.
 import snapshot from './snapshot.json';
-import { analyse, normalisePhone, PRICE_TZS } from '../lib/sms';
+import { analyse, countSms, normalisePhone, sampleRewrite, PRICE_TZS, type WriteAction } from '../lib/sms';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Row = Record<string, any>;
@@ -63,7 +63,7 @@ function deliverLater(rows: Row[], onDone?: () => void) {
 function makeMessages(list: { to: string; body: string; contact?: Row }[], sender: string, campaign_id: string | null) {
   return list.map(({ to, body }) => {
     const a = analyse(body);
-    return { id: uid(), campaign_id, batch_id: uid(), to, to_phone: to, sender_id: sender, body, segments: a.segments, encoding: a.encoding, status: 'sent', provider_message_id: uid().slice(0, 16), error_code: null, cost_tzs: a.segments * PRICE_TZS, reference: null, created_at: now(), sent_at: now(), delivered_at: null };
+    return { id: uid(), campaign_id, batch_id: uid(), to, to_phone: to, sender_id: sender, body, segments: a.segments, encoding: 'GSM7', status: 'sent', provider_message_id: uid().slice(0, 16), error_code: null, cost_tzs: a.segments * PRICE_TZS, reference: null, created_at: now(), sent_at: now(), delivered_at: null };
   });
 }
 function groupMembers(ids: string[]) {
@@ -134,13 +134,14 @@ function route(method: string, path: string, q: URLSearchParams, body: Row): { s
     return paged(rows, q);
   }
 
+  if (r0 === 'campaigns' && r1 === 'from-file' && method === 'POST') return fromFile(body);
   if (r0 === 'campaigns') {
     const list: Row[] = db['/campaigns'];
     if (r1 === 'estimate') {
       const members = groupMembers(body.group_ids || []);
       const segs = members.reduce((s: number, m: Row) => s + analyse(render(String(body.body || ''), m)).segments, 0);
       const a = analyse(String(body.body || ''));
-      return ok({ recipients: members.length, segments: segs, cost_tzs: segs * PRICE_TZS, segments_per_message: a.segments, encoding: a.encoding });
+      return ok({ recipients: members.length, segments: segs, cost_tzs: segs * PRICE_TZS, segments_per_message: a.segments, encoding: 'GSM7' });
     }
     if (r1 && r2 === 'messages') {
       let rows = msgsByCampaign[r1] || [];
@@ -192,6 +193,23 @@ function route(method: string, path: string, q: URLSearchParams, body: Row): { s
   }
 
   if (r0 === 'templates') return crud(db['/templates'], method, r1, body, q, (b) => ({ id: uid(), created_at: now(), ...b }));
+  if (r0 === 'ai' && r1 === 'write' && method === 'POST') {
+    const action = String(body.action || 'write') as WriteAction;
+    if (action === 'write' && !String(body.prompt || '').trim()) return err(400, 'validation_error', 'Tell us what the message should say.');
+    const text = sampleRewrite(action, String(body.text || ''), String(body.prompt || ''));
+    const c = countSms(text);
+    return ok({ text, length: c.length, segments: c.segments, encoding: 'GSM7', warnings: c.segments > 1 ? ['Still longer than one SMS.'] : [], demo: true });
+  }
+
+  if (r0 === 'sender-ids' && !r1 && method === 'POST') {
+    const name = String(body.name || '').trim().toUpperCase();
+    if (!/^[A-Z0-9 .\-&]{3,11}$/.test(name) || !/[A-Z]/.test(name)) return err(400, 'validation_error', 'Sender ID must be 3-11 characters.');
+    if (name === 'BERMI') return err(409, 'conflict', 'BERMI is always available');
+    if (db['/sender-ids'].some((x: Row) => x.name === name)) return err(409, 'conflict', `Sender ID "${name}" was already requested`);
+    const r = { id: uid(), name, purpose: body.purpose ?? null, sample_message: body.sample_message ?? null, status: 'pending', synced_at: now(), created_at: now() };
+    db['/sender-ids'].unshift(r);
+    return ok(r, 201);
+  }
   if (r0 === 'sender-ids') return crud(db['/sender-ids'], method, r1, body, q, (b) => ({ id: uid(), status: 'pending', created_at: now(), ...b, name: String(b.name || '').toUpperCase() }));
 
   if (r0 === 'api-keys') {
@@ -213,6 +231,10 @@ function route(method: string, path: string, q: URLSearchParams, body: Row): { s
     return crud(db['/webhooks'], method, r1, body, q, (b) => b);
   }
 
+  if (r0 === 'wallet' && r1 !== 'topup') return wallet(method, r1, r2, body);
+  if (r0 === 'admin') return admin(method, r1, r2, r3);
+  if (r0 === 'health') return ok({ ok: true, db: true, redis: true, upstream: 'ok' });
+
   if (r0 === 'transactions') return paged(db['/transactions'], q);
   if (r0 === 'wallet' && r1 === 'topup') {
     const amt = Number(body.amount_tzs || 0);
@@ -221,6 +243,118 @@ function route(method: string, path: string, q: URLSearchParams, body: Row): { s
     return ok({ status: 'completed', transaction: db['/transactions'][0], balance_tzs: account().balance_tzs, sandbox: true }, 201);
   }
   return err(404, 'not_found', `The demo doesn't cover ${method} /${path}.`);
+}
+
+/* ---------------------------------------------------------------- Send from Excel */
+function fromFile(body: Row) {
+  const rows: Row[] = Array.isArray(body.rows) ? body.rows : [];
+  if (!rows.length) return err(400, 'validation_error', 'No rows to send.');
+  const bad = rows.filter((r) => !normalisePhone(String(r.to || '')));
+  if (bad.length) return err(400, 'validation_error', `${bad.length} row(s) have an invalid phone number`);
+  const sender = body.sender_id || 'BERMI';
+  if (!senderOk(sender)) return err(422, 'sender_not_approved', 'That sender name is not approved yet.');
+  const id = uid();
+  const msgs: Row[] = makeMessages(rows.map((r) => ({ to: normalisePhone(String(r.to)) as string, body: String(r.message || '') })), sender, id);
+  msgs.forEach((m, i) => { m.reference = rows[i].ref ?? null; m.row_ref = rows[i].ref ?? null; });
+  const cost = msgs.reduce((x, m) => x + m.cost_tzs, 0);
+  if (cost > Number(account().balance_tzs)) return err(402, 'insufficient_balance', 'Not enough balance. Buy SMS first.');
+  let contacts: Row | undefined;
+  if (body.save_contacts?.group_name) {
+    const gname = String(body.save_contacts.group_name);
+    let g = db['/groups'].find((x: Row) => x.name.toLowerCase() === gname.toLowerCase());
+    if (!g) { g = { id: uid(), name: gname, description: 'Saved from Send from Excel', contact_count: 0, created_at: now() }; db['/groups'].unshift(g); }
+    let created = 0; let updated = 0;
+    msgs.forEach((m, i) => {
+      const ex = db['/contacts'].find((c: Row) => c.phone === m.to_phone);
+      const nameCol = body.save_contacts.name_column;
+      const full = nameCol ? String(rows[i].fields?.[nameCol] ?? '') : '';
+      if (ex) { updated++; if (!ex.group_ids.includes(g.id)) ex.group_ids.push(g.id); }
+      else { created++; db['/contacts'].unshift({ id: uid(), phone: m.to_phone, first_name: full.split(' ')[0] || null, last_name: full.split(' ').slice(1).join(' ') || null, fields: rows[i].fields || {}, opted_out: false, group_ids: [g.id], created_at: now() }); }
+    });
+    refreshGroupCounts();
+    contacts = { group_name: g.name, created, updated };
+  }
+  const c: Row = { id, name: body.name || 'Send from Excel', body: body.template || '', template: body.template || '', source: 'file', sender_id: sender, group_ids: [], status: 'sending', total_recipients: msgs.length, sent_count: msgs.length, delivered_count: 0, failed_count: 0, cost_tzs: cost, created_at: now(), started_at: now(), scheduled_at: null };
+  charge(cost, `Send from Excel: ${c.name}`);
+  db['/campaigns'].unshift(c);
+  msgsByCampaign[id] = msgs;
+  db['/sms'].unshift(...msgs);
+  recordDaily(msgs.length, 0, 0);
+  deliverLater(msgs, () => {
+    const dl = msgs.filter((m) => m.status === 'delivered').length;
+    const refunded = msgs.filter((m) => m.status === 'failed').reduce((x, m) => x + m.cost_tzs, 0);
+    Object.assign(c, { status: 'completed', delivered_count: dl, failed_count: msgs.length - dl, cost_tzs: cost - refunded, completed_at: now() });
+  });
+  return ok({ id, messages: msgs.length, total_cost_tzs: cost, ...(contacts ? { contacts } : {}) }, 202);
+}
+
+/* ---------------------------------------------------------------- Buy SMS (sandbox behaviour, like the real API) */
+const METHODS = [
+  { id: 'mpesa', label: 'M-Pesa', kind: 'mobile' }, { id: 'airtel', label: 'Airtel Money', kind: 'mobile' },
+  { id: 'mixx', label: 'Mixx by Yas', kind: 'mobile' }, { id: 'halopesa', label: 'HaloPesa', kind: 'mobile' },
+  { id: 'tpesa', label: 'T-Pesa', kind: 'mobile' }, { id: 'card', label: 'Visa / Mastercard', kind: 'card' },
+];
+const quote = (sms: number) => ({ sms, price_per_sms_tzs: PRICE_TZS, amount_tzs: sms * PRICE_TZS, credit_tzs: sms * PRICE_TZS, bonus_tzs: 0 });
+const payments: Row[] = [];
+const CONFIRM_MS = 4000;
+function settle(p: Row) {
+  if (p.status !== 'pending' || Date.now() - new Date(p.created_at).getTime() < CONFIRM_MS) return;
+  if (String(p.phone || '').endsWith('0000')) { Object.assign(p, { status: 'failed', failure_reason: 'Payment declined (sandbox test number)', completed_at: now() }); return; }
+  Object.assign(p, { status: 'completed', completed_at: now() });
+  charge(p.amount_tzs, `Bought ${p.sms_count.toLocaleString('en-US')} SMS via ${p.method}`, 'topup');
+}
+function wallet(method: string, r1: string | undefined, r2: string | undefined, body: Row) {
+  if (r1 === 'packages') return ok({ price_per_sms_tzs: PRICE_TZS, min_sms: 100, tiers: [{ min_sms: 1, price_tzs: PRICE_TZS }], packages: [500, 2000, 10000].map(quote), methods: METHODS, sandbox: true });
+  if (r1 === 'quote') return ok(quote(Math.floor(Number(body.sms) || 0)));
+  if (r1 === 'buy' && method === 'POST') {
+    const sms = Number(body.sms);
+    if (!Number.isInteger(sms) || sms < 100 || sms > 2_000_000) return err(400, 'validation_error', 'Buy between 100 and 2,000,000 SMS');
+    const m = METHODS.find((x) => x.id === body.method);
+    if (!m) return err(400, 'validation_error', 'Pick a payment method.');
+    const phone = body.phone ? normalisePhone(String(body.phone)) : null;
+    if (body.phone && !phone) return err(400, 'validation_error', 'Enter a valid Tanzanian mobile number, like 0754 123 456');
+    if (m.kind === 'mobile' && !phone) return err(400, 'validation_error', 'Enter the mobile money number that will approve the payment');
+    const q = quote(sms);
+    const ref = `BC-${Date.now().toString(36).toUpperCase()}-DEMO`;
+    const p: Row = { id: uid(), reference: ref, sandbox: true, method: m.id, phone, sms_count: sms, amount_tzs: q.amount_tzs, credit_tzs: q.credit_tzs, status: 'pending', checkout_url: null,
+      instructions: m.kind === 'mobile' ? `Check your phone ${phone}: approve the payment of TZS ${q.amount_tzs.toLocaleString('en-US')} and enter your PIN. (Demo: approves itself in a few seconds.)` : 'Demo card payment approved.',
+      failure_reason: null, created_at: now(), completed_at: null };
+    payments.unshift(p);
+    if (m.kind === 'card') { p.created_at = new Date(0).toISOString(); settle(p); p.created_at = now(); }
+    return ok({ ...p, balance_tzs: account().balance_tzs }, 201);
+  }
+  if (r1 === 'payments' && r2) {
+    const p = payments.find((x) => x.id === r2);
+    if (!p) return err(404, 'not_found', 'Payment not found');
+    settle(p);
+    return ok({ ...p, balance_tzs: account().balance_tzs });
+  }
+  if (r1 === 'payments') { payments.forEach(settle); return ok(payments.slice(0, 20)); }
+  return err(404, 'not_found', 'Not found.');
+}
+
+/* ---------------------------------------------------------------- Admin */
+let lastSync: Row | null = null;
+function admin(method: string, r1: string | undefined, r2: string | undefined, r3: string | undefined) {
+  const senders: Row[] = db['/sender-ids'];
+  const counts = senders.reduce((m: Row, x) => { m[x.status] = (m[x.status] || 0) + 1; return m; }, {});
+  if (r1 === 'upstream' && r2 === 'sync-senders' && method === 'POST') {
+    // Demo: pretend the networks approved every pending name older than 10 seconds.
+    let updated = 0;
+    senders.forEach((x) => { if (x.status === 'pending' && Date.now() - new Date(x.created_at).getTime() > 10_000) { x.status = 'approved'; updated++; } x.synced_at = now(); });
+    lastSync = { at: now(), ok: true, upstream: senders.length, updated, registered: 0 };
+    return ok(lastSync);
+  }
+  if (r1 === 'upstream' && r2 === 'balance') return ok({ available: false, note: 'Upstream balance API not documented yet (adapter pending).' });
+  if (r1 === 'upstream') return ok({ route: 'smpp', upstream: 'ok', api_configured: true, default_sender_id: 'BERMI', balance: { available: false, note: 'Upstream balance API not documented yet (adapter pending).' }, sender_sync: lastSync, sender_counts: counts, sender_errors: [] });
+  if (r1 === 'sender-ids' && r2 && r3 && method === 'POST') {
+    const x = senders.find((s) => s.id === r2);
+    if (!x) return err(404, 'not_found', 'Sender ID not found');
+    x.status = r3 === 'approve' ? 'approved' : 'rejected';
+    return ok(x);
+  }
+  if (r1 === 'sender-ids') return ok(senders.filter((x) => x.status === 'pending').map((x) => ({ ...x, upstream_status: 'requested', sync_error: null, account_id: account().id, account_name: account().name })));
+  return err(404, 'not_found', 'Not found.');
 }
 
 export function installDemoApi(apiUrl: string) {

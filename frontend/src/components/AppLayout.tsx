@@ -1,29 +1,32 @@
 import { NavLink, Outlet, Link, useLocation } from 'react-router-dom';
-import { useEffect, useState } from 'react';
-import { LayoutGrid, Send, Megaphone, Users, FileText, BadgeCheck, MessagesSquare, Wallet, Code2, Settings, LogOut, Menu, X, Plus } from 'lucide-react';
+import { Suspense, useEffect, useState } from 'react';
+import { LayoutGrid, Send, Users, FileText, BadgeCheck, BarChart3, Wallet, Code2, Settings, LogOut, Menu, X, ShoppingCart, ShieldCheck } from 'lucide-react';
 import { Logo } from './Logo';
 import { useAuth } from '../lib/auth';
 import { useBalance } from '../lib/hooks';
 import { tzs } from '../lib/format';
-import { cx } from './ui';
+import { cx, Spinner } from './ui';
 
 const NAV = [
   { to: '/app', label: 'Overview', icon: LayoutGrid, end: true },
-  { to: '/app/send', label: 'Quick send', icon: Send },
-  { to: '/app/campaigns', label: 'Campaigns', icon: Megaphone },
+  { to: '/app/send', label: 'Send SMS', icon: Send },
+  { to: '/app/reports', label: 'Reports', icon: BarChart3 },
   { to: '/app/contacts', label: 'Contacts', icon: Users },
   { to: '/app/templates', label: 'Templates', icon: FileText },
-  { to: '/app/messages', label: 'Message log', icon: MessagesSquare },
   { to: '/app/sender-ids', label: 'Sender names', icon: BadgeCheck },
+  { to: '/app/buy', label: 'Buy SMS', icon: ShoppingCart },
   { to: '/app/wallet', label: 'Wallet', icon: Wallet },
   { to: '/app/developers', label: 'Developers', icon: Code2 },
   { to: '/app/settings', label: 'Settings', icon: Settings },
 ];
+const ADMIN_NAV = { to: '/app/admin', label: 'Admin', icon: ShieldCheck, end: false };
 
 function NavItems({ onNav }: { onNav?: () => void }) {
+  const { user } = useAuth();
+  const items = user?.is_admin ? [...NAV, ADMIN_NAV] : NAV;
   return (
     <nav className="flex flex-col gap-0.5">
-      {NAV.map(({ to, label, icon: Icon, end }) => (
+      {items.map(({ to, label, icon: Icon, end }) => (
         <NavLink key={to} to={to} end={end} onClick={onNav}
           className={({ isActive }) => cx('flex items-center gap-3 h-11 px-3 rounded-xl text-[15px] font-medium transition-colors',
             isActive ? 'bg-white/10 text-white' : 'text-white/60 hover:text-white hover:bg-white/5')}>
@@ -39,10 +42,10 @@ function SideFooter() {
   const bal = useBalance();
   return (
     <div className="mt-auto space-y-3">
-      <Link to="/app/wallet" className="block rounded-2xl bg-white/[0.06] p-4 hover:bg-white/10 transition-colors">
+      <Link to="/app/buy" className="block rounded-2xl bg-white/[0.06] p-4 hover:bg-white/10 transition-colors">
         <div className="text-[13px] text-white/50">Balance</div>
         <div className="text-xl font-bold text-white tabular-nums">{bal.data ? tzs(bal.data.balance_tzs) : account ? tzs(account.balance_tzs) : '—'}</div>
-        <div className="text-[13px] text-amber mt-1 font-medium">Top up</div>
+        <div className="text-[13px] text-amber mt-1 font-medium">Buy SMS</div>
       </Link>
       <div className="flex items-center gap-3 px-1">
         <div className="h-9 w-9 rounded-full bg-amber text-ink grid place-items-center font-bold text-sm">{(user?.name || '?').slice(0, 1).toUpperCase()}</div>
@@ -58,9 +61,9 @@ function SideFooter() {
 
 const BOTTOM = [
   { to: '/app', label: 'Home', icon: LayoutGrid, end: true },
-  { to: '/app/campaigns', label: 'Campaigns', icon: Megaphone },
+  { to: '/app/reports', label: 'Reports', icon: BarChart3 },
   { to: '/app/contacts', label: 'Contacts', icon: Users },
-  { to: '/app/wallet', label: 'Wallet', icon: Wallet },
+  { to: '/app/buy', label: 'Buy SMS', icon: ShoppingCart },
 ];
 
 export default function AppLayout() {
@@ -73,7 +76,7 @@ export default function AppLayout() {
       {/* Desktop sidebar */}
       <aside className="hidden lg:flex fixed inset-y-0 left-0 w-[264px] flex-col bg-ink px-4 py-5">
         <Link to="/app" className="px-2 mb-6"><Logo dark /></Link>
-        <Link to="/app/campaigns/new" className="btn btn-md btn-accent w-full mb-5"><Plus className="h-4 w-4" />New campaign</Link>
+        <Link to="/app/send" className="btn btn-md btn-accent w-full mb-5"><Send className="h-4 w-4" />Tuma SMS</Link>
         <NavItems />
         <SideFooter />
       </aside>
@@ -100,7 +103,7 @@ export default function AppLayout() {
       )}
 
       <main className="px-4 sm:px-6 lg:px-10 py-6 lg:py-10 pb-28 lg:pb-12 max-w-[1240px]">
-        <Outlet />
+        <Suspense fallback={<div className="py-24 grid place-items-center"><Spinner className="h-6 w-6 text-brand" /></div>}><Outlet /></Suspense>
       </main>
 
       {/* Mobile bottom nav with central Tuma button */}

@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from bermi_connect import (  # noqa: E402
-    BermiConnect, verify_signature, normalize_phone, count_segments,
+    BermiConnect, verify_signature, normalize_phone, count_segments, clean_text,
     InsufficientBalanceError, SenderNotApprovedError, AuthenticationError, RateLimitError, NotFoundError,
 )
 
@@ -91,6 +91,15 @@ class ClientTests(unittest.TestCase):
         self.assertIs(self.bc.otp.verify("o1", 1234), False)
         self.assertEqual(STATE["requests"][1]["body"], {"otp_id": "o1", "code": "1234"})
 
+    def test_sender_ids_and_wallet(self):
+        STATE["routes"][("POST", "/v1/sender-ids")] = (201, {"data": {"id": "s1", "name": "SHULE", "status": "pending"}}, {})
+        STATE["routes"][("POST", "/v1/wallet/buy")] = (201, {"data": {"id": "p1", "status": "pending"}}, {})
+        STATE["routes"][("GET", "/v1/wallet/payments/p1")] = (200, {"data": {"id": "p1", "status": "completed"}}, {})
+        self.assertEqual(self.bc.sender_ids.request("SHULE", purpose="fees")["status"], "pending")
+        self.assertEqual(self.bc.wallet.buy(500, "mpesa", "0712345678")["id"], "p1")
+        self.assertEqual(self.bc.wallet.payment("p1")["status"], "completed")
+        self.assertEqual(STATE["requests"][1]["body"], {"sms": 500, "method": "mpesa", "phone": "0712345678"})
+
     def test_balance(self):
         STATE["routes"][("GET", "/v1/balance")] = (200, {"data": {"balance_tzs": 500, "price_per_sms_tzs": 25}}, {})
         self.assertEqual(self.bc.balance.get()["balance_tzs"], 500)
@@ -147,9 +156,12 @@ class HelperTests(unittest.TestCase):
     def test_count_segments(self):
         self.assertEqual(count_segments("a" * 160)["segments"], 1)
         self.assertEqual(count_segments("a" * 161)["segments"], 2)
-        self.assertEqual(count_segments("a" * 307)["segments"], 3)
-        self.assertEqual(count_segments("Habari 👋")["encoding"], "UCS2")
-        self.assertEqual(count_segments("ś" + "x" * 70)["segments"], 2)
+        self.assertEqual(count_segments("a" * 320)["segments"], 2)
+        self.assertEqual(count_segments("a" * 321)["segments"], 3)
+        e = count_segments("Habari \U0001F44B")
+        self.assertEqual((e["encoding"], e["length"], e["removed"]), ("GSM7", 7, ["\U0001F44B"]))
+        self.assertEqual(count_segments("\u015b" + "x" * 159)["segments"], 1)
+        self.assertEqual(clean_text("Caf\u00e9 \u2014 ok")["text"], "Cafe - ok")
 
 
 if __name__ == "__main__":

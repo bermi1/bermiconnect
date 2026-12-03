@@ -42,7 +42,7 @@ npm run worker                   # queues + SMPP bind
 npm run dev                      # API on :4000 with reload (or: npm run start:api)
 ```
 
-Check it is up: `curl localhost:4000/v1/health` returns `{"data":{"ok":true,"db":true,"redis":true,"smpp":"bound",...}}`.
+Check it is up: `curl localhost:4000/v1/health` returns `{"data":{"ok":true,"db":true,"redis":true,"upstream":"ok"}}` (`upstream`: ok | down | unknown; never names the vendor).
 
 Other scripts:
 
@@ -87,9 +87,10 @@ curl localhost:4000/v1/balance -H "Authorization: Bearer $KEY"
 ## How sending works
 
 1. **Enqueue.** `/sms/send` and `/otp/send`, plus campaign dispatch, render the body and count segments. In one SQL transaction they lock the account (`SELECT … FOR UPDATE`), check the balance, debit it, write a `charge` transaction and insert the messages. Only then is one `sms-send` job pushed per message (jobId = message id). A send with `schedule_at` becomes a delayed job.
-2. **Worker.** Holds one persistent `bind_transceiver`, with exponential reconnect backoff (1s up to 60s) and an `enquire_link` every 30s (it drops the link if there's no reply within 10s). A token bucket throttles PDUs to `TEXTIFY_SMPP_TPS`.
-   - GSM-7 goes out as `data_coding 0` and UCS-2 as `8`.
-   - Long messages are split into 153- or 67-unit parts, each sent with an 8-bit concat UDH (`esm_class 0x40`).
+2. **Worker.** Holds one persistent `bind_transceiver`, with exponential reconnect backoff (1s up to 60s) and an `enquire_link` every 30s, capped at 60s (it drops the link if there's no reply within 10s). A token bucket throttles PDUs to `TEXTIFY_SMPP_TPS`.
+   - TLS on by default (`ssmpp://`, certificate verified; `TEXTIFY_SMPP_TLS_INSECURE=true` only for a self-signed test SMSC).
+   - Text is cleaned to plain ASCII first (`lib/smsText.ts` `sanitizeSms`) and sent as `data_coding 0`. Billing is `ceil(len/160)` on the cleaned text.
+   - Long text (over 160) goes in ONE `submit_sm` with the `message_payload` TLV and an empty `short_message` (`TEXTIFY_SMPP_LONG_MODE=payload`, the default). `udh` mode splits into 153-char parts with an 8-bit concat UDH (`esm_class 0x40`) for other SMSCs.
    - Alphanumeric senders use TON 5 / NPI 0. Destinations use TON 1 / NPI 1, with no `+`. `registered_delivery=1`.
 3. **Receipts.** A `deliver_sm` that is a receipt is parsed from `id:… stat:…` (or `receipted_message_id`).
    - Each part is tracked in `message_parts`. A message is `delivered` when every part is delivered and `failed` as soon as any part fails.
@@ -133,6 +134,7 @@ Spec-compatible additions:
 - `/balance` also returns `currency: 'TZS'`. `/account/stats` also returns `price_per_sms_tzs`. `delivered_rate` is 0–1 and `daily[].date` is `YYYY-MM-DD`.
 - `/campaigns/estimate` also returns `segments_per_message` and `encoding`. `GET /campaigns/:id` adds `by_status` counts. `POST /campaigns/:id/cancel` refunds messages still queued and returns `refunded_messages` / `refunded_tzs`.
 - Campaign send: if `scheduled_at` is more than 5s in the future the status becomes `scheduled`; otherwise it is `sending`. An immediate send checks the balance up front (402). A scheduled one is charged when it dispatches and becomes `failed` if the balance is too low then.
+- Buy SMS, sender names, admin upstream and health shapes: see `API_NOTES.md`.
 - `/wallet/topup`:
   - Returns `{status, transaction, balance_tzs?, checkout_url?, instructions?, sandbox?}`.
   - Minimum is TZS 1,000. Mobile-money methods need `phone`.
@@ -155,7 +157,7 @@ Spec-compatible additions:
   - `GET /admin/accounts`
   - `PUT` aliases for every `PATCH`
 - `/health` lives at `/v1/health` (`/health` redirects there). It returns 503 when the DB or Redis is down. The SMPP state is reported by the worker through Redis.
-- `/inbound/textify` accepts JSON or form data. DLR shape: `{message_id, status, err?}`, or `{text:"id:.. stat:.."}`. MO shape: `{from, to, text}`. If `INBOUND_WEBHOOK_TOKEN` is set, it is checked via `?token=` or `X-Inbound-Token`.
+- `/inbound/upstream` accepts JSON or form data. DLR shape: `{message_id, status, err?}`, or `{text:"id:.. stat:.."}`. MO shape: `{from, to, text}`. If `INBOUND_WEBHOOK_TOKEN` is set, it is checked via `?token=` or `X-Inbound-Token`.
 - CSV import:
   - The response is `{total_rows, imported, created, updated, skipped, invalid, duplicates, errors[], group_id}`.
   - Header aliases are accepted (`msisdn`, `mobile`, `simu`, `jina`, `surname`, …).

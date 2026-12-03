@@ -5,7 +5,7 @@ info:
   summary: Bulk SMS, campaigns and OTP for Tanzania.
   description: |
     Bermi Connect is a bulk SMS and campaign platform by Bermi Techs (Dar es Salaam).
-    Messages are delivered to Tanzanian and international networks through Textify over SMPP.
+    Messages are delivered to Tanzanian networks over direct SMPP connections.
 
     **Base URL:** `https://api.bermiconnect.co.tz/v1` (local: `http://localhost:4000/v1`).
 
@@ -17,8 +17,10 @@ info:
     *live* API key. `bc_test_` keys simulate sends: no provider call, no charge, and the
     message ends in `delivered`.
 
-    **Pricing.** cost = segments x price per segment (default TZS 18). GSM-7: 160 chars
-    single / 153 per part. UCS-2: 70 single / 67 per part.
+    **Text and pricing.** Only plain ASCII text is delivered. Curly quotes, long dashes and accented
+    letters are replaced with plain ones; emoji and other symbols are removed. One SMS is 160 characters
+    of the cleaned text: `segments = max(1, ceil(length / 160))`, with no Unicode mode and no 153-character
+    parts. cost = segments x price per SMS (TZS 18). Use `POST /sms/segments` to check a text before sending.
 
     **Rate limits.** 100 requests per minute per API key by default. Exceeding it returns
     `429 rate_limited` with a `Retry-After` header.
@@ -49,6 +51,8 @@ tags:
     description: One-time passcodes with server-side verification.
   - name: Balance
     description: Wallet balance, transactions and top-ups.
+  - name: Buy SMS
+    description: SMS packages and mobile money / card payments that credit the wallet.
   - name: Contacts
     description: 'Your address book. Phones are stored in E.164.'
   - name: Groups
@@ -285,6 +289,38 @@ paths:
         '400': { $ref: '#/components/responses/ValidationError' }
         '401': { $ref: '#/components/responses/Unauthorized' }
 
+  /sms/segments:
+    post:
+      tags: [SMS]
+      operationId: countSegments
+      summary: Count SMS for a text
+      description: |
+        Cleans the text the way it will be delivered (plain ASCII) and counts SMS as `ceil(length / 160)`.
+        `removed` lists characters that will be dropped (emoji, symbols). No authentication needed.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [message]
+              properties:
+                message: { type: string }
+            example: { message: 'Habari! Kikao cha wazazi ni Jumamosi saa 3 asubuhi.' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/SegmentInfo' }
+              example: { data: { encoding: GSM7, length: 51, segments: 1, per_segment: 160, remaining: 109, removed: [], cost_tzs: 18 } }
+        '400': { $ref: '#/components/responses/ValidationError' }
+
   # ---------------------------------------------------------------- OTP
   /otp/send:
     post:
@@ -419,6 +455,126 @@ paths:
                   data: { $ref: '#/components/schemas/Topup' }
         '400': { $ref: '#/components/responses/ValidationError' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+
+  # ---------------------------------------------------------------- Buy SMS
+  /wallet/packages:
+    get:
+      tags: [Buy SMS]
+      operationId: listPackages
+      summary: SMS packages, prices and payment methods
+      description: Ready-made packages (500, 2,000 and 10,000 SMS by default). Any custom number from `min_sms` up can also be bought.
+      security: [{ BearerJWT: [] }, { ApiKeyBearer: [] }, { ApiKeyHeader: [] }]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/Packages' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /wallet/quote:
+    post:
+      tags: [Buy SMS]
+      operationId: quoteSms
+      summary: Price a custom number of SMS
+      security: [{ BearerJWT: [] }, { ApiKeyBearer: [] }, { ApiKeyHeader: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sms]
+              properties:
+                sms: { type: integer, minimum: 1 }
+            example: { sms: 3500 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/Quote' }
+              example: { data: { sms: 3500, price_per_sms_tzs: 18, amount_tzs: 63000, credit_tzs: 63000, bonus_tzs: 0 } }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /wallet/buy:
+    post:
+      tags: [Buy SMS]
+      operationId: buySms
+      summary: Buy SMS
+      description: |
+        Starts a payment. For mobile money the customer gets a prompt on `phone` to approve with their PIN;
+        the payment stays `pending` until it is confirmed, then the wallet is credited `sms x 18` TZS.
+        For card, open `checkout_url` when it is set. Poll `GET /wallet/payments/{id}` every few seconds.
+      security: [{ BearerJWT: [] }, { ApiKeyBearer: [] }, { ApiKeyHeader: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BuySmsRequest' }
+            example: { sms: 2000, method: mpesa, phone: '0754123456' }
+      responses:
+        '201':
+          description: Payment started (or completed).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/Payment' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '503':
+          description: Payments are not connected yet (`payments_not_configured`).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /wallet/payments:
+    get:
+      tags: [Buy SMS]
+      operationId: listPayments
+      summary: Recent payments
+      security: [{ BearerJWT: [] }, { ApiKeyBearer: [] }, { ApiKeyHeader: [] }]
+      responses:
+        '200':
+          description: The latest 20 payments.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/Payment' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /wallet/payments/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [Buy SMS]
+      operationId: getPayment
+      summary: Payment status
+      description: Poll this while `status` is `pending`. Includes the current wallet `balance_tzs`.
+      security: [{ BearerJWT: [] }, { ApiKeyBearer: [] }, { ApiKeyHeader: [] }]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/Payment' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
 
   # ---------------------------------------------------------------- Contacts
   /contacts:
@@ -831,14 +987,17 @@ paths:
       tags: [Sender IDs]
       operationId: requestSenderId
       summary: Request a sender ID
-      description: Created with status `pending` until an administrator approves it (registration with the network operators).
+      description: |
+        Created with status `pending` and sent for registration with the network operators straight away.
+        The status is checked every 10 minutes and moves to `approved` or `rejected`. Poll
+        `GET /sender-ids/{id}` or the list to see it change. `BERMI` is always available and cannot be requested.
       security: *dashboard
       requestBody:
         required: true
         content:
           application/json:
             schema: { $ref: '#/components/schemas/SenderIdInput' }
-            example: { name: KIBASILA, purpose: School notices to parents and guardians }
+            example: { name: KIBASILA, purpose: School notices to parents and guardians, sample_message: 'Habari mzazi, ada ya muhula wa pili inadaiwa kabla ya 15/01.' }
       responses:
         '201':
           description: Requested
@@ -873,7 +1032,8 @@ paths:
     patch:
       tags: [Sender IDs]
       operationId: updateSenderId
-      summary: Update a pending request's purpose
+      summary: Update a request
+      description: Changing `name` resets the status to `pending` and sends the new name for registration.
       security: *dashboard
       requestBody:
         required: true
@@ -882,7 +1042,9 @@ paths:
             schema:
               type: object
               properties:
+                name: { $ref: '#/components/schemas/SenderIdName' }
                 purpose: { type: string }
+                sample_message: { type: string }
       responses:
         '200':
           description: OK
@@ -1423,6 +1585,60 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /admin/upstream:
+    get:
+      tags: [Admin]
+      operationId: adminUpstreamStatus
+      summary: SMS route status, balance and sender name sync
+      security: [{ BearerJWT: [] }]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/UpstreamStatus' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /admin/upstream/balance:
+    get:
+      tags: [Admin]
+      operationId: adminUpstreamBalance
+      summary: Route balance
+      description: '`available: false` until the balance adapter is connected.'
+      security: [{ BearerJWT: [] }]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/UpstreamBalance' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /admin/upstream/sync-senders:
+    post:
+      tags: [Admin]
+      operationId: adminSyncSenderNames
+      summary: Sync sender name statuses now
+      description: Runs the same sync as the 10-minute job and also re-sends requests that never went through.
+      security: [{ BearerJWT: [] }]
+      responses:
+        '200':
+          description: Sync result
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/SenderSyncResult' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
   # ---------------------------------------------------------------- Public
   /health:
     get:
@@ -1431,39 +1647,19 @@ paths:
       summary: Health check
       security: []
       responses:
-        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/RateLimited' }
         '200':
           description: Service status.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Health' }
-              example: { ok: true, db: true, redis: true, smpp: bound }
+              example: { data: { ok: true, db: true, redis: true, upstream: ok } }
         '503':
           description: A dependency is down.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Health' }
-              example: { ok: false, db: true, redis: true, smpp: down }
-  /inbound/textify:
-    post:
-      tags: [Public]
-      operationId: inboundTextify
-      summary: Textify HTTP callback (MO and DLR)
-      description: |
-        Fallback for when Textify pushes inbound messages or delivery receipts over HTTP instead of SMPP
-        `deliver_sm`. Not for customer use. Inbound bodies equal to `STOP` (case-insensitive) opt the
-        sender out across all accounts.
-      security: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/TextifyInbound' }
-          application/x-www-form-urlencoded:
-            schema: { $ref: '#/components/schemas/TextifyInbound' }
-      responses:
-        '400': { $ref: '#/components/responses/ValidationError' }
-        '200': { description: Accepted }
+              example: { data: { ok: false, db: true, redis: false, upstream: unknown } }
 
 webhooks:
   message.delivered:
@@ -1769,7 +1965,19 @@ components:
         messages are refunded.
     Encoding:
       type: string
-      enum: [GSM7, UCS2]
+      enum: [GSM7]
+      description: Always `GSM7` (plain text). Kept for compatibility; there is no Unicode mode.
+    SegmentInfo:
+      type: object
+      required: [encoding, length, segments, per_segment, remaining, removed, cost_tzs]
+      properties:
+        encoding: { $ref: '#/components/schemas/Encoding' }
+        length: { type: integer, description: Length of the cleaned text. }
+        segments: { type: integer, description: 'max(1, ceil(length / 160))' }
+        per_segment: { type: integer, const: 160 }
+        remaining: { type: integer, description: Characters left before the next SMS. }
+        removed: { type: array, items: { type: string }, description: 'Characters that will be removed (emoji, symbols).' }
+        cost_tzs: { type: number }
     SendSmsRequest:
       type: object
       required: [to, message]
@@ -1992,15 +2200,81 @@ components:
         id: { type: string, format: uuid }
         account_id: { type: string, format: uuid }
         name: { $ref: '#/components/schemas/SenderIdName' }
-        purpose: { type: string }
+        purpose: { type: [string, 'null'] }
+        sample_message: { type: [string, 'null'] }
         status: { type: string, enum: [pending, approved, rejected] }
+        synced_at: { type: [string, 'null'], format: date-time, description: Last status check. }
         created_at: { type: string, format: date-time }
     SenderIdInput:
       type: object
-      required: [name, purpose]
+      required: [name]
       properties:
         name: { $ref: '#/components/schemas/SenderIdName' }
-        purpose: { type: string, description: What the sender ID will be used for (needed for operator registration). }
+        purpose: { type: string, maxLength: 500, description: What the sender ID will be used for (needed for operator registration). }
+        sample_message: { type: string, maxLength: 480, description: An example message. Operators ask for it. }
+
+    PaymentMethod:
+      type: string
+      enum: [mpesa, airtel, mixx, halopesa, tpesa, card]
+      description: M-Pesa, Airtel Money, Mixx by Yas, HaloPesa, T-Pesa, or Visa / Mastercard.
+    Quote:
+      type: object
+      required: [sms, price_per_sms_tzs, amount_tzs, credit_tzs, bonus_tzs]
+      properties:
+        sms: { type: integer }
+        price_per_sms_tzs: { type: number, examples: [18] }
+        amount_tzs: { type: number, description: What you pay. }
+        credit_tzs: { type: number, description: What the wallet receives (sms x 18). }
+        bonus_tzs: { type: number, description: Volume discount added as bonus credit. }
+    Packages:
+      type: object
+      required: [price_per_sms_tzs, min_sms, tiers, packages, methods, sandbox]
+      properties:
+        price_per_sms_tzs: { type: number }
+        min_sms: { type: integer, description: Smallest custom purchase. }
+        tiers:
+          type: array
+          items:
+            type: object
+            properties:
+              min_sms: { type: integer }
+              price_tzs: { type: number }
+        packages: { type: array, items: { $ref: '#/components/schemas/Quote' } }
+        methods:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { $ref: '#/components/schemas/PaymentMethod' }
+              label: { type: string }
+              kind: { type: string, enum: [mobile, card] }
+        sandbox: { type: boolean, description: True on test environments (payments approve themselves). }
+    BuySmsRequest:
+      type: object
+      required: [sms, method]
+      properties:
+        sms: { type: integer, minimum: 100, maximum: 2000000 }
+        method: { $ref: '#/components/schemas/PaymentMethod' }
+        phone: { type: string, description: Mobile money number that approves the payment. Required for mobile methods. }
+    Payment:
+      type: object
+      required: [id, reference, method, sms_count, amount_tzs, credit_tzs, status, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        reference: { type: string, examples: [BC-LZ3K9A-1A2B] }
+        sandbox: { type: boolean }
+        method: { $ref: '#/components/schemas/PaymentMethod' }
+        phone: { type: [string, 'null'] }
+        sms_count: { type: integer }
+        amount_tzs: { type: number }
+        credit_tzs: { type: number }
+        status: { type: string, enum: [pending, completed, failed, cancelled] }
+        checkout_url: { type: [string, 'null'], description: Card payments - open this page to pay. }
+        instructions: { type: [string, 'null'], description: What the customer should do now. }
+        failure_reason: { type: [string, 'null'] }
+        created_at: { type: string, format: date-time }
+        completed_at: { type: [string, 'null'], format: date-time }
+        balance_tzs: { type: number, description: Wallet balance now (single payment responses only). }
 
     CampaignStatus:
       type: string
@@ -2137,20 +2411,49 @@ components:
 
     Health:
       type: object
-      required: [ok, db, redis, smpp]
+      required: [data]
       properties:
-        ok: { type: boolean }
-        db: { type: boolean }
-        redis: { type: boolean }
-        smpp: { type: string, enum: [bound, down] }
-    TextifyInbound:
+        data:
+          type: object
+          required: [ok, db, redis, upstream]
+          properties:
+            ok: { type: boolean }
+            db: { type: boolean }
+            redis: { type: boolean }
+            upstream: { type: string, enum: [ok, down, unknown], description: The SMS delivery route. }
+    UpstreamBalance:
       type: object
-      description: Either an MO message (`from`, `to`, `text`) or a delivery receipt (`message_id`, `status`).
+      required: [available]
       properties:
-        type: { type: string, enum: [mo, dlr] }
-        from: { type: string }
-        to: { type: string }
-        text: { type: string }
-        message_id: { type: string }
-        status: { type: string, examples: [DELIVRD, UNDELIV, EXPIRED, REJECTD] }
-        error_code: { type: string }
+        available: { type: boolean }
+        credits: { type: number }
+        note: { type: string }
+    SenderSyncResult:
+      type: object
+      required: [at, ok, upstream, updated, registered]
+      properties:
+        at: { type: string, format: date-time }
+        ok: { type: boolean }
+        upstream: { type: integer, description: Sender names seen on the route. }
+        updated: { type: integer, description: Local requests whose status changed. }
+        registered: { type: integer, description: Requests re-sent because they had not gone through. }
+        error: { type: string }
+    UpstreamStatus:
+      type: object
+      properties:
+        route: { type: string, enum: [smpp, http, log] }
+        upstream: { type: string, enum: [ok, down, unknown] }
+        api_configured: { type: boolean }
+        default_sender_id: { type: string }
+        balance: { $ref: '#/components/schemas/UpstreamBalance' }
+        sender_sync: { oneOf: [{ $ref: '#/components/schemas/SenderSyncResult' }, { type: 'null' }] }
+        sender_counts: { type: object, additionalProperties: { type: integer } }
+        sender_errors:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string, format: uuid }
+              name: { type: string }
+              sync_error: { type: string }
+              account_name: { type: string }

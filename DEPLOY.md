@@ -130,13 +130,16 @@ SMS_PROVIDER=textify_smpp
 SMS_PRICE_TZS=18
 DEFAULT_SENDER_ID=BERMI
 SIGNUP_FREE_CREDIT_TZS=500
-TEXTIFY_SMPP_HOST=<from Textify>
-TEXTIFY_SMPP_PORT=<from Textify>
+TEXTIFY_SMPP_HOST=smpp.textify.africa
+TEXTIFY_SMPP_PORT=2776
 TEXTIFY_SMPP_SYSTEM_ID=<from Textify>
 TEXTIFY_SMPP_PASSWORD=<from Textify>
 TEXTIFY_SMPP_SYSTEM_TYPE=
-TEXTIFY_SMPP_TLS=true
+TEXTIFY_SMPP_TLS=true                 # required by Textify; certificates are verified
+TEXTIFY_SMPP_LONG_MODE=payload        # long text in message_payload (Textify), not UDH
 TEXTIFY_SMPP_TPS=<agreed TPS>
+TEXTIFY_API_KEY=<from the Textify portal>   # sender-name requests + sync, HTTP backup route
+PAYMENT_PROVIDER=sandbox              # sandbox refuses payments in production; set the live provider once connected
 API_RATE_LIMIT_PER_MIN=100
 INBOUND_WEBHOOK_TOKEN=<openssl rand -hex 24>
 ```
@@ -275,7 +278,7 @@ Send Textify a written request (email) covering:
 | **Long messages**: UDH concatenation or `message_payload`? | Multi-part SMS | n/a |
 | **Encoding**: `data_coding` 0 = GSM-7 default alphabet, 8 = UCS-2 | Swahili and emoji text | n/a |
 | **Alphanumeric sender**: `source_addr_ton=5, npi=0` accepted? | Sender IDs | n/a |
-| **Inbound (MO)**: a short code or long number for replies and STOP, delivered over the same bind? Or HTTP push to `https://api.bermiconnect.co.tz/v1/inbound/textify`? | Opt-outs and `message.inbound` | `INBOUND_WEBHOOK_TOKEN` if HTTP |
+| **Inbound (MO)**: a short code or long number for replies and STOP, delivered over the same bind? Or HTTP push to `https://api.bermiconnect.co.tz/v1/inbound/upstream`? | Opt-outs and `message.inbound` | `INBOUND_WEBHOOK_TOKEN` if HTTP |
 | **Error code list** (`command_status` and DLR `err:` values) | Mapping `error_code` for customers | n/a |
 | **Pricing per network**, billing (prepaid or postpaid), and a balance or usage report | Your margin over TZS 18 | `SMS_PRICE_TZS` |
 | **Sender ID registration process** per network and lead time | Customer onboarding | n/a |

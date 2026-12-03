@@ -54,3 +54,25 @@
 .pb-safe { padding-bottom: env(safe-area-inset-bottom); }
 .scrollbar-none::-webkit-scrollbar { display: none; }
 .scrollbar-none { scrollbar-width: none; }
+
+/* ---------------------------------------------------------------- landing hero (CSS phone, also the no-3D fallback) */
+.hero-phone-wrap { position: absolute; inset: 0; display: grid; place-items: center; perspective: 1200px; }
+.hero-phone {
+  width: min(270px, 72vw); height: 440px; max-height: 100%; border-radius: 38px; background: #0E0D2A; padding: 10px;
+  box-shadow: 0 40px 80px -30px rgba(12,11,39,.55), 0 0 0 1px rgba(255,255,255,.04) inset;
+  transform: rotateY(-14deg) rotateX(6deg); animation: hero-float 6s ease-in-out infinite;
+}
+.hero-phone.is-still { animation: none; }
+@keyframes hero-float { 0%,100% { transform: rotateY(-14deg) rotateX(6deg) translateY(0); } 50% { transform: rotateY(-8deg) rotateX(3deg) translateY(-10px); } }
+.hero-bubble { opacity: 0; animation: hero-bubble .6s cubic-bezier(.34,1.56,.64,1) forwards; }
+@keyframes hero-bubble { from { opacity: 0; transform: translateY(14px) scale(.92); } to { opacity: 1; transform: none; } }
+.hero-chip { position: absolute; border-radius: 999px; padding: 6px 12px; font-size: 13px; font-weight: 700; box-shadow: 0 10px 30px -12px rgba(12,11,39,.4); animation: hero-chip 5s ease-in-out infinite; }
+.hero-chip-a { left: 4%; top: 18%; background: #F5A524; color: #0E0D2A; }
+.hero-chip-b { right: 4%; bottom: 16%; background: #201F5B; color: #fff; animation-delay: -2.5s; }
+@keyframes hero-chip { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-8px); } }
+.tilt { transform: perspective(900px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)); transition: transform .5s cubic-bezier(.34,1.56,.64,1); will-change: transform; }
+@media (prefers-reduced-motion: reduce) {
+  .hero-phone, .hero-chip { animation: none; }
+  .hero-bubble { animation: none; opacity: 1; }
+  .tilt { transform: none; }
+}

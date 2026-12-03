@@ -59,7 +59,19 @@ def hook():
 
 ### Helpers
 
-`normalize_phone("0712 345 678")` returns `"+255712345678"`; `count_segments(text)` returns `{"encoding", "segments", "length"}`.
+`normalize_phone("0712 345 678")` returns `"+255712345678"`; `count_segments(text)` returns `{"encoding", "segments", "length", "removed"}`; `clean_text(text)` returns `{"text", "removed"}`.
+
+Only plain ASCII text is delivered: curly quotes, dashes and accents are replaced, emoji and other symbols are removed. 1 SMS = 160 characters of the cleaned text (`ceil(length / 160)`).
+
+### Sender names and buying SMS (live key)
+
+```python
+bc.sender_ids.request("SHULEYETU", purpose="Fees and results")   # status "pending"
+pkgs = bc.wallet.packages()                                      # 500 / 2,000 / 10,000 SMS at TZS 18
+p = bc.wallet.buy(2000, "mpesa", "0754123456")
+while p["status"] == "pending":
+    time.sleep(2); p = bc.wallet.payment(p["id"])
+```
 
 ## Tests
 

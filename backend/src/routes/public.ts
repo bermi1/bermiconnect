@@ -16,20 +16,20 @@ publicRouter.get('/health', async (_req, res) => {
     redis.ping().then(() => true, () => false),
     redis.get(SMPP_STATUS_KEY).catch(() => null),
   ]);
-  const smppStatus = smpp === 'bound' ? 'bound' : 'down';
   const healthy = db && r;
-  // upstream = the route to Textify as last reported by the worker (SMPP bind, or HTTP API reachability)
-  const upstream = { provider: config.smsProvider, status: smpp === 'bound' ? 'connected' : smpp ? 'down' : 'unknown' };
-  res.status(healthy ? 200 : 503).json({ data: { ok: healthy, db, redis: r, smpp: smppStatus, provider: config.smsProvider, upstream } });
+  // upstream = the SMS route as last reported by the worker (SMPP bind, or HTTP API reachability).
+  // White-label: never name the upstream vendor or provider here.
+  const upstream = smpp === 'bound' ? 'ok' : smpp ? 'down' : 'unknown';
+  res.status(healthy ? 200 : 503).json({ data: { ok: healthy, db, redis: r, upstream } });
 });
 
 /**
- * HTTP fallback for Textify MO / DLR pushes. Accepts JSON or form bodies:
+ * HTTP fallback for upstream (Textify) MO / DLR pushes. Internal: not in the public docs. Accepts JSON or form bodies:
  *  DLR:     { type: 'dlr', message_id, status: 'DELIVRD'|'UNDELIV'|..., err? }   or { text: 'id:.. stat:..' }
  *  Inbound: { type: 'mo', from, to, text }
  * If INBOUND_WEBHOOK_TOKEN is set it must be supplied as ?token= or X-Inbound-Token.
  */
-publicRouter.post('/inbound/textify', async (req, res) => {
+publicRouter.post('/inbound/upstream', async (req, res) => {
   if (config.inboundToken) {
     const given = String(req.query.token ?? req.header('x-inbound-token') ?? '');
     if (!safeEqual(given, config.inboundToken)) throw unauthorized('Invalid inbound token');

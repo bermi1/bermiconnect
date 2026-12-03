@@ -77,7 +77,12 @@ export class TextifySmppProvider implements SmsProvider {
     if (this.stopping) return;
     const { host, port, tls, systemId, password, systemType } = config.smpp;
     log.info({ host, port, tls }, 'connecting to SMSC');
-    const session = smpp.connect({ url: `${tls ? 'ssmpp' : 'smpp'}://${host}:${port}`, connectTimeout: 15000 });
+    const session = smpp.connect({
+      url: `${tls ? 'ssmpp' : 'smpp'}://${host}:${port}`,
+      connectTimeout: 15000,
+      // the smpp library skips certificate checks by default; verify them unless explicitly told not to
+      ...(tls ? { rejectUnauthorized: !config.smpp.tlsInsecure, servername: host } : {}),
+    });
     this.session = session;
 
     session.on(tls ? 'secureConnect' : 'connect', () => {

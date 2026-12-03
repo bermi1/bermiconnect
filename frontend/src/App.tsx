@@ -1,22 +1,27 @@
-import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
-import { ReactNode } from 'react';
+import { Navigate, Route, Routes, useLocation, useSearchParams } from 'react-router-dom';
+import { lazy, ReactNode } from 'react';
 import { useAuth } from './lib/auth';
 import { tokenStore } from './lib/api';
 import AppLayout from './components/AppLayout';
+const Dashboard = lazy(() => import('./pages/Dashboard'));
+const QuickSend = lazy(() => import('./pages/QuickSend'));
+const Campaigns = lazy(() => import('./pages/Campaigns'));
+const CampaignWizard = lazy(() => import('./pages/CampaignWizard'));
+const CampaignDetail = lazy(() => import('./pages/CampaignDetail'));
+const Contacts = lazy(() => import('./pages/Contacts'));
+const Templates = lazy(() => import('./pages/Templates'));
+const SenderIds = lazy(() => import('./pages/SenderIds'));
+const Messages = lazy(() => import('./pages/Messages'));
+const Wallet = lazy(() => import('./pages/Wallet'));
+const BuySms = lazy(() => import('./pages/BuySms'));
+const Admin = lazy(() => import('./pages/Admin'));
+const SendHub = lazy(() => import('./pages/SendHub'));
+const SendFromExcel = lazy(() => import('./pages/SendFromExcel'));
+const Reports = lazy(() => import('./pages/Reports'));
+const Developers = lazy(() => import('./pages/Developers'));
+const Settings = lazy(() => import('./pages/Settings'));
 import Landing from './pages/Landing';
 import { Login, Register } from './pages/Auth';
-import Dashboard from './pages/Dashboard';
-import QuickSend from './pages/QuickSend';
-import Campaigns from './pages/Campaigns';
-import CampaignWizard from './pages/CampaignWizard';
-import CampaignDetail from './pages/CampaignDetail';
-import Contacts from './pages/Contacts';
-import Templates from './pages/Templates';
-import SenderIds from './pages/SenderIds';
-import Messages from './pages/Messages';
-import Wallet from './pages/Wallet';
-import Developers from './pages/Developers';
-import Settings from './pages/Settings';
 import { Spinner } from './components/ui';
 
 function Protected({ children }: { children: ReactNode }) {
@@ -27,6 +32,17 @@ function Protected({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
+function AdminOnly({ children }: { children: ReactNode }) {
+  const { user } = useAuth();
+  return user?.is_admin ? <>{children}</> : <Navigate to="/app" replace />;
+}
+
+/** Old "Top up" links (/app/wallet?topup=1) go to Buy SMS. */
+function WalletOrBuy() {
+  const [sp] = useSearchParams();
+  return sp.get('topup') ? <Navigate to="/app/buy" replace /> : <Wallet />;
+}
+
 export default function App() {
   return (
     <Routes>
@@ -35,7 +51,12 @@ export default function App() {
       <Route path="/register" element={<Register />} />
       <Route path="/app" element={<Protected><AppLayout /></Protected>}>
         <Route index element={<Dashboard />} />
-        <Route path="send" element={<QuickSend />} />
+        <Route path="send" element={<SendHub />} />
+        <Route path="send/quick" element={<QuickSend />} />
+        <Route path="send/excel" element={<SendFromExcel />} />
+        <Route path="reports" element={<Reports />} />
+        <Route path="buy" element={<BuySms />} />
+        <Route path="admin" element={<AdminOnly><Admin /></AdminOnly>} />
         <Route path="campaigns" element={<Campaigns />} />
         <Route path="campaigns/new" element={<CampaignWizard />} />
         <Route path="campaigns/:id" element={<CampaignDetail />} />
@@ -43,7 +64,7 @@ export default function App() {
         <Route path="templates" element={<Templates />} />
         <Route path="sender-ids" element={<SenderIds />} />
         <Route path="messages" element={<Messages />} />
-        <Route path="wallet" element={<Wallet />} />
+        <Route path="wallet" element={<WalletOrBuy />} />
         <Route path="developers" element={<Developers />} />
         <Route path="settings" element={<Settings />} />
       </Route>

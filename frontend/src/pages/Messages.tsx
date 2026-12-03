@@ -68,7 +68,7 @@ export default function Messages({ embedded }: { embedded?: boolean } = {}) {
           <div>
             <div className="bubble-out whitespace-pre-wrap break-words">{open.body}</div>
             <dl className="mt-5 grid grid-cols-2 gap-y-3 text-sm">
-              {[['To', open.to_phone], ['From', open.sender_id], ['Status', <StatusBadge key="s" status={open.status} />], ['Encoding', open.encoding], ['Parts', open.segments], ['Cost', tzs(open.cost_tzs)], ['Created', dateTime(open.created_at)], ['Delivered', dateTime(open.delivered_at)], ['Error', open.error_code || '—'], ['Reference', open.reference || '—']].map(([k, v]) => (
+              {[['To', open.to_phone], ['From', open.sender_id], ['Status', <StatusBadge key="s" status={open.status} />], ['Parts', open.segments], ['Cost', tzs(open.cost_tzs)], ['Created', dateTime(open.created_at)], ['Delivered', dateTime(open.delivered_at)], ['Error', open.error_code || '—'], ['Reference', open.reference || '—']].map(([k, v]) => (
                 <div key={String(k)}><dt className="text-ink-500">{k}</dt><dd className="font-semibold">{v}</dd></div>
               ))}
             </dl>

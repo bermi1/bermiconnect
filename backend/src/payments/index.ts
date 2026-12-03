@@ -69,11 +69,11 @@ const textify: PaymentProvider = {
   async initiate() {
     // TODO(textify-payments): call Textify's partner collection API (push USSD to r.phone for r.amount,
     // order id r.reference) once Bermi has the documentation; return status 'pending' + instructions.
-    throw new ApiError(503, 'payments_not_configured', 'Mobile money through Textify is not connected yet.');
+    throw new ApiError(503, 'payments_not_configured', 'Mobile money payments are not connected yet. Contact Bermi Techs support to buy SMS.');
   },
   async parseWebhook() {
     // TODO(textify-payments): verify Textify's signature header and map its status.
-    throw new ApiError(501, 'not_implemented', 'Textify payment callbacks are not implemented yet');
+    throw new ApiError(501, 'not_implemented', 'Payment callbacks for this provider are not implemented yet');
   },
 };
 

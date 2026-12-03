@@ -78,7 +78,7 @@ export default function Dashboard() {
       <section className="panel mt-5">
         <div className="flex items-center justify-between px-5 sm:px-6 py-4 border-b border-line">
           <h2 className="font-bold text-lg">Recent campaigns</h2>
-          <Link to="/app/campaigns" className="text-sm font-semibold text-brand">See all</Link>
+          <Link to="/app/reports" className="text-sm font-semibold text-brand">See all</Link>
         </div>
         {recent.isLoading ? <div className="p-5 space-y-3">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-12" />)}</div>
           : !recent.data?.length ? (

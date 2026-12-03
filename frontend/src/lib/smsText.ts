@@ -4,18 +4,18 @@
  * THIS FILE IS SHARED: an identical copy lives at frontend/src/lib/smsText.ts.
  * backend/test/smsText.test.ts fails if the two copies drift apart.
  *
- *  - sanitizeSms():   plain-ASCII text as Textify delivers it (curly quotes, dashes, accents transliterated; emoji removed)
- *  - countSms():      ceil(length / 160) on the cleaned text, the way Textify bills
+ *  - sanitizeSms():   plain-ASCII text as the SMS route delivers it (curly quotes, dashes, accents transliterated; emoji removed)
+ *  - countSms():      ceil(length / 160) on the cleaned text, the way our SMS route bills
  *  - normalizeTzPhone(): one phone string to E.164 (+255 default)
  *  - cleanPhoneCell(): one spreadsheet cell to {phone, alt, problem}
  *  - sampleRewrite(): deterministic, phrasebook-based stand-in for the AI writer (tests / demo only)
  */
 
-/* ------------------------------------------------------------------ plain text (Textify rule) */
+/* ------------------------------------------------------------------ plain text (SMS route rule) */
 
-// Textify delivers plain ASCII text and REMOVES every other character before sending.
+// The SMS route delivers plain ASCII text and REMOVES every other character before sending.
 // So we transliterate first (curly quotes, dashes, accents, ...) and show the person what will be dropped.
-// Billing follows Textify: segments = ceil(length / 160) on the cleaned text, no Unicode mode.
+// Billing rule: segments = ceil(length / 160) on the cleaned text, no Unicode mode.
 
 export const SMS_SEGMENT_CHARS = 160;
 
@@ -73,7 +73,7 @@ export function sanitizeSms(input: string): TextFix {
 }
 
 export interface SmsCount {
-  /** cleaned text (what Textify will deliver) */
+  /** cleaned text (what will be delivered) */
   text: string;
   length: number;
   /** ceil(length / 160), at least 1 */
@@ -84,7 +84,7 @@ export interface SmsCount {
   changed: number;
 }
 
-/** Count SMS the way Textify bills: ceil(length / 160) on the cleaned text. */
+/** Count SMS the way our SMS route bills: ceil(length / 160) on the cleaned text. */
 export function countSms(input: string): SmsCount {
   const f = sanitizeSms(input);
   const length = f.text.length;

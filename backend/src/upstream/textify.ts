@@ -106,7 +106,7 @@ export class TextifyApi {
 
   /**
    * TODO(textify-webhooks): Textify webhooks (docs.textify.africa/webhooks) are not publicly documented yet.
-   * When they are, add POST /v1/inbound/textify-http that verifies the signature and calls finalizeMessage,
+   * When they are, add POST /v1/inbound/upstream-http that verifies the signature and calls finalizeMessage,
    * so the 60s reconcile poller becomes a safety net instead of the main path.
    */
 }

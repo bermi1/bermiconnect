@@ -100,6 +100,65 @@ export interface Balance {
   price_per_sms_tzs: number;
 }
 
+export type SenderIdStatus = "pending" | "approved" | "rejected";
+export interface SenderId {
+  id: string;
+  name: string;
+  purpose: string | null;
+  sample_message: string | null;
+  status: SenderIdStatus;
+  synced_at: string | null;
+  created_at: string;
+}
+export interface SenderIdRequest {
+  /** 3-11 characters: letters, digits, space, . - & (at least one letter). */
+  name: string;
+  purpose?: string;
+  /** An example of what you will send. Networks ask for it. */
+  sample_message?: string;
+}
+
+export type PaymentMethod = "mpesa" | "airtel" | "mixx" | "halopesa" | "tpesa" | "card";
+export interface Quote {
+  sms: number;
+  price_per_sms_tzs: number;
+  amount_tzs: number;
+  credit_tzs: number;
+  bonus_tzs: number;
+}
+export interface Packages {
+  price_per_sms_tzs: number;
+  min_sms: number;
+  tiers: { min_sms: number; price_tzs: number }[];
+  packages: Quote[];
+  methods: { id: PaymentMethod; label: string; kind: "mobile" | "card" }[];
+  sandbox: boolean;
+}
+export interface Payment {
+  id: string;
+  reference: string;
+  sandbox: boolean;
+  method: PaymentMethod;
+  phone: string | null;
+  sms_count: number;
+  amount_tzs: number;
+  credit_tzs: number;
+  status: "pending" | "completed" | "failed" | "cancelled";
+  checkout_url: string | null;
+  instructions: string | null;
+  failure_reason: string | null;
+  created_at: string;
+  completed_at: string | null;
+  balance_tzs?: number;
+}
+export interface BuySmsParams {
+  /** Number of SMS to buy (at least 100). */
+  sms: number;
+  method: PaymentMethod;
+  /** Mobile money number that approves the payment (required for mobile methods). */
+  phone?: string;
+}
+
 export interface WebhookPayload<T = Record<string, unknown>> {
   event: WebhookEventName;
   data: T;
@@ -184,25 +243,37 @@ export function normalizePhone(input: string, defaultCountry = "255"): string | 
   return null;
 }
 
-const GSM7 =
-  "@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà";
-const GSM7_EXT = "^{}\\[~]|€\f";
+// Only plain ASCII is delivered: common symbols are replaced, accents stripped, anything else removed.
+const REPLACE: Record<string, string> = {
+  "\u2018": "'", "\u2019": "'", "\u201C": '"', "\u201D": '"', "\u2013": "-", "\u2014": "-", "\u2026": "...",
+  "\u00A0": " ", "\t": " ", "\r": "", "\u2022": "-", "\u00D7": "x", "\u20AC": "EUR", "\u00A3": "GBP", "\u00DF": "ss",
+};
+const isPlain = (ch: string) => ch === "\n" || (ch >= " " && ch <= "~");
 
-/** Count SMS segments the same way the API bills them. */
-export function countSegments(text: string): { encoding: Encoding; segments: number; length: number } {
-  let septets = 0;
-  let gsm = true;
-  for (const ch of text) {
-    if (GSM7.includes(ch)) septets += 1;
-    else if (GSM7_EXT.includes(ch)) septets += 2;
-    else { gsm = false; break; }
+/** The text as it will be delivered: plain ASCII only. Also lists characters that were removed. */
+export function cleanText(text: string): { text: string; removed: string[] } {
+  let out = "";
+  const removed = new Set<string>();
+  for (const ch of Array.from(text)) {
+    if (isPlain(ch)) { out += ch; continue; }
+    let rep = REPLACE[ch];
+    if (rep === undefined) {
+      const base = ch.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+      if (base !== ch && Array.from(base).every(isPlain)) rep = base;
+    }
+    if (rep === undefined) removed.add(ch);
+    else out += rep;
   }
-  if (gsm) {
-    return { encoding: "GSM7", length: septets, segments: septets === 0 ? 0 : septets <= 160 ? 1 : Math.ceil(septets / 153) };
-  }
-  // UCS-2 counts UTF-16 code units (emoji = 2)
-  const units = text.length;
-  return { encoding: "UCS2", length: units, segments: units <= 70 ? 1 : Math.ceil(units / 67) };
+  return { text: out, removed: [...removed] };
+}
+
+/**
+ * Count SMS the way the API bills them: ceil(length / 160) on the cleaned (plain ASCII) text, at least 1.
+ * The server is authoritative (POST /sms/segments); this is a close local estimate.
+ */
+export function countSegments(text: string): { encoding: Encoding; segments: number; length: number; removed: string[] } {
+  const c = cleanText(text);
+  return { encoding: "GSM7", length: c.text.length, segments: Math.max(1, Math.ceil(c.text.length / 160)), removed: c.removed };
 }
 
 function toIso(v: string | Date | undefined): string | undefined {
@@ -314,6 +385,19 @@ export class BermiConnect {
     verify(otpId: string, code: string): Promise<boolean>;
   };
   readonly balance: { get(): Promise<Balance> };
+  readonly senderIds: {
+    /** Ask for your own sender name. It starts "pending" until the networks approve it. */
+    request(params: SenderIdRequest): Promise<SenderId>;
+    list(params?: { status?: SenderIdStatus }): Promise<SenderId[]>;
+    get(id: string): Promise<SenderId>;
+  };
+  readonly wallet: {
+    packages(): Promise<Packages>;
+    quote(sms: number): Promise<Quote>;
+    /** Start a purchase. Poll wallet.payment(id) until status is no longer "pending". */
+    buy(params: BuySmsParams): Promise<Payment>;
+    payment(id: string): Promise<Payment>;
+  };
   readonly webhooks: {
     verifySignature(rawBody: string | Uint8Array, signatureHeader: string | null | undefined, secret: string): Promise<boolean>;
   };
@@ -350,6 +434,17 @@ export class BermiConnect {
       verify: async (otp_id, code) => (await http.request<{ verified: boolean }>("POST", "/otp/verify", { otp_id, code })).data.verified,
     };
     this.balance = { get: async () => (await http.request<Balance>("GET", "/balance")).data };
+    this.senderIds = {
+      request: async (p) => (await http.request<SenderId>("POST", "/sender-ids", p)).data,
+      list: async (p = {}) => (await http.request<SenderId[]>("GET", "/sender-ids", undefined, { status: p.status })).data,
+      get: async (id) => (await http.request<SenderId>("GET", `/sender-ids/${encodeURIComponent(id)}`)).data,
+    };
+    this.wallet = {
+      packages: async () => (await http.request<Packages>("GET", "/wallet/packages")).data,
+      quote: async (sms) => (await http.request<Quote>("POST", "/wallet/quote", { sms })).data,
+      buy: async (p) => (await http.request<Payment>("POST", "/wallet/buy", p)).data,
+      payment: async (id) => (await http.request<Payment>("GET", `/wallet/payments/${encodeURIComponent(id)}`)).data,
+    };
     this.webhooks = { verifySignature: BermiConnect.verifySignature };
   }
 

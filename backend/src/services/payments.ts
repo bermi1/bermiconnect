@@ -31,7 +31,8 @@ export function quote(sms: number, tiers = priceTiers()) {
   return { sms, price_per_sms_tzs: tier.price_tzs, amount_tzs: amount, credit_tzs: creditTzs, bonus_tzs: round2(Math.max(0, creditTzs - amount)) };
 }
 
-export const PAYMENT_COLS = `id, reference, provider, method, phone, sms_count, amount_tzs, credit_tzs, status, checkout_url, instructions,
+// `provider` is internal (may be 'textify'); customers only see `sandbox`.
+export const PAYMENT_COLS = `id, reference, (provider = 'sandbox') AS sandbox, method, phone, sms_count, amount_tzs, credit_tzs, status, checkout_url, instructions,
   failure_reason, created_at, completed_at`;
 
 export async function createPayment(accountId: string, sms: number, method: PaymentMethod, phone: string | null) {
@@ -75,7 +76,7 @@ export async function getPayment(accountId: string, id: string) {
   let p = await queryOne<any>(`SELECT ${PAYMENT_COLS} FROM payments WHERE id = $1 AND account_id = $2`, [id, accountId]);
   if (!p) throw notFound('Payment');
   // Sandbox: the "customer" approves on their phone a few seconds later.
-  if (p.status === 'pending' && p.provider === 'sandbox' && !config.isProd
+  if (p.status === 'pending' && p.sandbox && !config.isProd
     && Date.now() - new Date(p.created_at).getTime() >= config.payments.sandboxConfirmMs) {
     await confirmPayment(p.reference, p.phone?.endsWith('0000') ? 'failed' : 'completed', p.phone?.endsWith('0000') ? 'Payment declined (sandbox test number)' : undefined);
     p = await queryOne<any>(`SELECT ${PAYMENT_COLS} FROM payments WHERE id = $1`, [id]);

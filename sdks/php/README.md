@@ -33,6 +33,17 @@ $ok  = $bc->otp->verify($otp['otp_id'], $_POST['code']);
 $bal = $bc->balance->get();
 ```
 
+### Sender names, buying SMS, counting SMS
+
+```php
+$bc->senderIds->request(['name' => 'SHULEYETU', 'purpose' => 'Fees and results']); // status "pending"
+$p = $bc->wallet->buy(['sms' => 2000, 'method' => 'mpesa', 'phone' => '0754123456']);
+while ($p['status'] === 'pending') { sleep(2); $p = $bc->wallet->payment($p['id']); }
+BermiConnect::countSegments('Habari'); // ['encoding' => 'GSM7', 'length' => 6, 'segments' => 1, 'removed' => []]
+```
+
+Only plain ASCII text is delivered: curly quotes, dashes and accents are replaced, emoji and other symbols are removed. 1 SMS = 160 characters of the cleaned text (`ceil(length / 160)`).
+
 ### Errors
 
 All exceptions extend `BermiTechs\BermiConnect\Exception\BermiException` (`->errorCode`, `->status`, `->details`):
